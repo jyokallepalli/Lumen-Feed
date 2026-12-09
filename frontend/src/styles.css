@@ -1,0 +1,8 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+main { max-width: 420px; margin: 0 auto; padding: 16px; }
+form { display: grid; gap: 8px; margin-bottom: 24px; }
+input, button { font: inherit; padding: 8px; }
+article { margin-bottom: 24px; }
+video { width: 100%; max-height: 70vh; background: #000; border-radius: 8px; }
+h2 { font-size: 1rem; }
+[role='alert'] { color: #d33; }
