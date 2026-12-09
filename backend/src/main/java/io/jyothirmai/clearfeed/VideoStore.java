@@ -34,7 +34,7 @@ public class VideoStore {
         Path temp = dir.resolve(id + ".part");
         try {
             Files.copy(data, temp);
-            Video video = new Video(id, title.strip(), detectType(temp), Instant.now());
+            Video video = new Video(id, title.strip(), detectType(temp), Instant.now(), Video.Status.PROCESSING);
             Files.move(temp, file(id), StandardCopyOption.ATOMIC_MOVE);
             writeDetails(video); // written last, so a listed video always has its file
             return video;
@@ -63,6 +63,20 @@ public class VideoStore {
         return dir.resolve(id + ".video");
     }
 
+    public Path thumbnailFile(String id) {
+        return dir.resolve(id + ".thumb.jpg");
+    }
+
+    public Path smallFile(String id) {
+        return dir.resolve(id + ".small.mp4");
+    }
+
+    /** Only the worker thread that owns a video changes its status, so no locking is needed yet. */
+    public void setStatus(String id, Video.Status status) throws IOException {
+        Video video = find(id).orElseThrow(() -> new IOException("Unknown video " + id));
+        writeDetails(new Video(video.id(), video.title(), video.contentType(), video.uploadedAt(), status));
+    }
+
     /** Checks the file's first bytes; the browser's declared type is not trusted. */
     private static String detectType(Path path) throws IOException {
         byte[] head;
@@ -84,6 +98,7 @@ public class VideoStore {
         p.setProperty("title", video.title());
         p.setProperty("contentType", video.contentType());
         p.setProperty("uploadedAt", video.uploadedAt().toString());
+        p.setProperty("status", video.status().name());
         Path temp = dir.resolve(video.id() + ".meta");
         try (Writer out = Files.newBufferedWriter(temp)) {
             p.store(out, null);
@@ -96,7 +111,9 @@ public class VideoStore {
         try (Reader in = Files.newBufferedReader(path)) {
             p.load(in);
         }
+        // Videos saved by step 1 have no status; treating them as PROCESSING upgrades them on startup.
+        Video.Status status = Video.Status.valueOf(p.getProperty("status", "PROCESSING"));
         return new Video(p.getProperty("id"), p.getProperty("title"),
-                p.getProperty("contentType"), Instant.parse(p.getProperty("uploadedAt")));
+                p.getProperty("contentType"), Instant.parse(p.getProperty("uploadedAt")), status);
     }
 }
