@@ -6,3 +6,5 @@ article { margin-bottom: 24px; }
 video { width: 100%; max-height: 70vh; background: #000; border-radius: 8px; }
 h2 { font-size: 1rem; }
 [role='alert'] { color: #d33; }
+.placeholder { display: grid; place-items: center; height: 240px; border-radius: 8px; background: #8883; }
+.placeholder.failed { color: #d33; }

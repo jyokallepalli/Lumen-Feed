@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 
-type Video = { id: string; title: string; uploadedAt: string }
+type Status = 'PROCESSING' | 'READY' | 'FAILED'
+type Video = { id: string; title: string; uploadedAt: string; status: Status }
 
 async function fetchVideos(): Promise<Video[]> {
   const response = await fetch('/api/videos')
@@ -18,6 +19,14 @@ export default function App() {
   useEffect(() => {
     refresh()
   }, [])
+
+  // While anything is still processing, check again every 2 seconds. The timer stops by itself.
+  const anyProcessing = videos.some((v) => v.status === 'PROCESSING')
+  useEffect(() => {
+    if (!anyProcessing) return
+    const timer = setInterval(refresh, 2000)
+    return () => clearInterval(timer)
+  }, [anyProcessing])
 
   async function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -41,7 +50,7 @@ export default function App() {
 
   return (
     <main>
-      <h1>ClearFeed</h1>
+      <h1>Lumen Feed</h1>
       <form onSubmit={upload}>
         <input name="title" placeholder="Title" aria-label="Title" maxLength={100} required />
         <input name="file" type="file" aria-label="Video file" accept="video/mp4,video/webm" required />
@@ -51,7 +60,19 @@ export default function App() {
       {videos.length === 0 && !error && <p>No videos yet.</p>}
       {videos.map((video) => (
         <article key={video.id}>
-          <video src={`/api/videos/${video.id}/stream`} controls preload="metadata" playsInline />
+          {video.status === 'READY' && (
+            <video
+              src={`/api/videos/${video.id}/stream`}
+              poster={`/api/videos/${video.id}/thumbnail`}
+              controls
+              preload="metadata"
+              playsInline
+            />
+          )}
+          {video.status === 'PROCESSING' && <div className="placeholder">Processing…</div>}
+          {video.status === 'FAILED' && (
+            <div className="placeholder failed">Processing failed. Try a different file.</div>
+          )}
           <h2>{video.title}</h2>
         </article>
       ))}
