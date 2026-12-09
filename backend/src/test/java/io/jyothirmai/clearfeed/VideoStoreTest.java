@@ -24,15 +24,29 @@ class VideoStoreTest {
         Video saved = store.save("  Pasta in 30 seconds ", mp4());
         assertEquals("Pasta in 30 seconds", saved.title());
         assertEquals("video/mp4", saved.contentType());
+        assertEquals(Video.Status.PROCESSING, saved.status());
         assertEquals(saved, store.find(saved.id()).orElseThrow());
         assertEquals(12L, Files.size(store.file(saved.id())));
     }
 
     @Test
-    void detailsSurviveARestart() throws IOException {
+    void detailsAndStatusSurviveARestart() throws IOException {
         var dir = Files.createTempDirectory("clearfeed");
-        Video saved = new VideoStore(dir).save("Café ☕", mp4());
-        assertEquals(saved, new VideoStore(dir).list().get(0));
+        VideoStore first = new VideoStore(dir);
+        Video saved = first.save("Café ☕", mp4());
+        first.setStatus(saved.id(), Video.Status.READY);
+        Video reloaded = new VideoStore(dir).list().get(0);
+        assertEquals(saved.id(), reloaded.id());
+        assertEquals("Café ☕", reloaded.title());
+        assertEquals(Video.Status.READY, reloaded.status());
+    }
+
+    @Test
+    void videoWithoutStatusFromStepOneCountsAsUnprocessed() throws IOException {
+        var dir = Files.createTempDirectory("clearfeed");
+        Files.writeString(dir.resolve("old.properties"),
+                "id=old\ntitle=Old clip\ncontentType=video/mp4\nuploadedAt=2026-12-08T00\\:00\\:00Z\n");
+        assertEquals(Video.Status.PROCESSING, new VideoStore(dir).find("old").orElseThrow().status());
     }
 
     @Test
