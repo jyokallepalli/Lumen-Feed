@@ -2,11 +2,14 @@ package io.jyothirmai.clearfeed;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class VideoStoreTest {
@@ -14,60 +17,58 @@ class VideoStoreTest {
         return new ByteArrayInputStream(new byte[] {0, 0, 0, 24, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'});
     }
 
-    private static VideoStore newStore() throws IOException {
-        return new VideoStore(Files.createTempDirectory("clearfeed"));
-    }
-
-    @Test
-    void savedVideoCanBeListedAndFound() throws IOException {
-        VideoStore store = newStore();
-        Video saved = store.save("  Pasta in 30 seconds ", mp4());
-        assertEquals("Pasta in 30 seconds", saved.title());
-        assertEquals("video/mp4", saved.contentType());
-        assertEquals(Video.Status.PROCESSING, saved.status());
-        assertEquals(saved, store.find(saved.id()).orElseThrow());
-        assertEquals(12L, Files.size(store.file(saved.id())));
-    }
-
-    @Test
-    void detailsAndStatusSurviveARestart() throws IOException {
-        var dir = Files.createTempDirectory("clearfeed");
-        VideoStore first = new VideoStore(dir);
-        Video saved = first.save("Café ☕", mp4());
-        first.setStatus(saved.id(), Video.Status.READY);
-        Video reloaded = new VideoStore(dir).list().get(0);
-        assertEquals(saved.id(), reloaded.id());
-        assertEquals("Café ☕", reloaded.title());
-        assertEquals(Video.Status.READY, reloaded.status());
-    }
-
-    @Test
-    void videoWithoutStatusFromStepOneCountsAsUnprocessed() throws IOException {
-        var dir = Files.createTempDirectory("clearfeed");
-        Files.writeString(dir.resolve("old.properties"),
-                "id=old\ntitle=Old clip\ncontentType=video/mp4\nuploadedAt=2026-12-08T00\\:00\\:00Z\n");
-        assertEquals(Video.Status.PROCESSING, new VideoStore(dir).find("old").orElseThrow().status());
-    }
-
-    @Test
-    void rejectsNonVideoAndLeavesNothingBehind() throws IOException {
-        var dir = Files.createTempDirectory("clearfeed");
-        VideoStore store = new VideoStore(dir);
-        assertThrows(IllegalArgumentException.class,
-                () -> store.save("notes", new ByteArrayInputStream("hello world, text".getBytes())));
+    private static long fileCount(Path dir) throws IOException {
         try (var files = Files.list(dir)) {
-            assertEquals(0L, files.count());
+            return files.count();
         }
     }
 
     @Test
-    void rejectsBlankTitle() throws IOException {
-        VideoStore store = newStore();
-        assertThrows(IllegalArgumentException.class, () -> store.save(" ", mp4()));
+    void savesAnMp4UnderItsIdAndReportsTheType() throws IOException {
+        Path dir = Files.createTempDirectory("clearfeed");
+        VideoStore store = new VideoStore(dir);
+        UUID id = UUID.randomUUID();
+        assertEquals("video/mp4", store.save(id, mp4()));
+        assertEquals(12L, Files.size(store.file(id)));
+        assertEquals(1L, fileCount(dir)); // no temporary file left behind
     }
 
     @Test
-    void unknownIdIsNotFound() throws IOException {
-        assertEquals(true, newStore().find("../../etc/passwd").isEmpty());
+    void recognisesWebmByItsFirstBytes() throws IOException {
+        VideoStore store = new VideoStore(Files.createTempDirectory("clearfeed"));
+        byte[] webm = {0x1A, 0x45, (byte) 0xDF, (byte) 0xA3, 0, 0, 0, 0, 0, 0, 0, 0};
+        assertEquals("video/webm", store.save(UUID.randomUUID(), new ByteArrayInputStream(webm)));
+    }
+
+    @Test
+    void rejectsNonVideoAndLeavesNothingBehind() throws IOException {
+        Path dir = Files.createTempDirectory("clearfeed");
+        VideoStore store = new VideoStore(dir);
+        assertThrows(IllegalArgumentException.class,
+                () -> store.save(UUID.randomUUID(), new ByteArrayInputStream("hello world, text".getBytes())));
+        assertEquals(0L, fileCount(dir));
+    }
+
+    @Test
+    void deleteRemovesTheVideoAndItsDerivedFiles() throws IOException {
+        Path dir = Files.createTempDirectory("clearfeed");
+        VideoStore store = new VideoStore(dir);
+        UUID id = UUID.randomUUID();
+        store.save(id, mp4());
+        Files.writeString(store.thumbnailFile(id), "x");
+        Files.writeString(store.smallFile(id), "x");
+        store.delete(id);
+        store.delete(id); // deleting again is fine
+        assertEquals(0L, fileCount(dir));
+    }
+
+    @Test
+    void filesLiveInsideTheStorageFolder() throws IOException {
+        Path dir = Files.createTempDirectory("clearfeed");
+        VideoStore store = new VideoStore(dir);
+        UUID id = UUID.randomUUID();
+        assertTrue(store.file(id).startsWith(dir));
+        assertTrue(store.thumbnailFile(id).startsWith(dir));
+        assertTrue(store.smallFile(id).startsWith(dir));
     }
 }
