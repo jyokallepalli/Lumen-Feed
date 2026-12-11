@@ -8,6 +8,7 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
+import org.springframework.jdbc.core.simple.JdbcClient;
 
 @SpringBootApplication
 public class ClearFeedApplication {
@@ -26,10 +27,30 @@ public class ClearFeedApplication {
         return new FfmpegProcessor(ffmpeg, Duration.ofSeconds(timeoutSeconds));
     }
 
+    @Bean
+    VideoCatalog videoCatalog(JdbcClient jdbc) {
+        return new VideoRepository(jdbc);
+    }
+
     @Bean(destroyMethod = "close")
-    ProcessingService processingService(VideoStore store, VideoProcessor processor,
+    ProcessingService processingService(VideoStore store, VideoCatalog catalog, VideoProcessor processor,
                                         @Value("${clearfeed.processing-threads}") int threads) {
-        return new ProcessingService(store, processor, threads);
+        return new ProcessingService(store, catalog, processor, threads);
+    }
+
+    @Bean
+    VideoService videoService(VideoStore store, VideoCatalog catalog, ProcessingService processing) {
+        return new VideoService(store, catalog, processing);
+    }
+
+    @Bean
+    FeedRepository feedRepository(JdbcClient jdbc) {
+        return new FeedRepository(jdbc);
+    }
+
+    @Bean
+    SocialRepository socialRepository(JdbcClient jdbc) {
+        return new SocialRepository(jdbc);
     }
 
     /** On every start, pick up videos whose processing never finished. */

@@ -1,6 +1,6 @@
 package io.jyothirmai.clearfeed;
 
-import java.io.IOException;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -13,41 +13,41 @@ public class ProcessingService implements AutoCloseable {
     private static final System.Logger LOG = System.getLogger(ProcessingService.class.getName());
 
     private final VideoStore store;
+    private final VideoCatalog catalog;
     private final VideoProcessor processor;
     private final ExecutorService pool;
 
-    public ProcessingService(VideoStore store, VideoProcessor processor, int threads) {
+    public ProcessingService(VideoStore store, VideoCatalog catalog, VideoProcessor processor, int threads) {
         this.store = store;
+        this.catalog = catalog;
         this.processor = processor;
         this.pool = Executors.newFixedThreadPool(threads);
     }
 
-    public Future<?> submit(String id) {
+    public Future<?> submit(UUID id) {
         return pool.submit(() -> run(id));
     }
 
     /** Queues every video that never finished processing. */
-    public int recover() throws IOException {
+    public int recover() {
         int count = 0;
-        for (Video video : store.list()) {
-            if (video.status() == Video.Status.PROCESSING) {
-                submit(video.id());
-                count++;
-            }
+        for (Video video : catalog.findProcessing()) {
+            submit(video.id());
+            count++;
         }
         return count;
     }
 
-    private void run(String id) {
+    private void run(UUID id) {
         try {
             processor.process(store.file(id), store.thumbnailFile(id), store.smallFile(id));
-            store.setStatus(id, Video.Status.READY);
+            catalog.setStatus(id, Video.Status.READY);
         } catch (Exception e) {
             LOG.log(System.Logger.Level.ERROR, "Processing failed for video " + id, e);
             try {
-                store.setStatus(id, Video.Status.FAILED);
-            } catch (IOException io) {
-                LOG.log(System.Logger.Level.ERROR, "Could not record failure for " + id, io);
+                catalog.setStatus(id, Video.Status.FAILED);
+            } catch (RuntimeException db) {
+                LOG.log(System.Logger.Level.ERROR, "Could not record failure for " + id, db);
             }
         }
     }

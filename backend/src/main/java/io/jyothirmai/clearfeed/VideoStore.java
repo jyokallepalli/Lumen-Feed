@@ -2,22 +2,14 @@ package io.jyothirmai.clearfeed;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.Reader;
-import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
-import java.util.List;
-import java.util.Optional;
-import java.util.Properties;
 import java.util.UUID;
 
-/** Keeps videos and their details on local disk. A database replaces this in step 3. */
+/** Keeps the video files on local disk. Their details live in the database (VideoCatalog). */
 public class VideoStore {
     private static final byte[] WEBM_MAGIC = {0x1A, 0x45, (byte) 0xDF, (byte) 0xA3};
     private final Path dir;
@@ -26,58 +18,46 @@ public class VideoStore {
         this.dir = Files.createDirectories(dir);
     }
 
-    public Video save(String title, InputStream data) throws IOException {
-        if (title == null || title.isBlank() || title.length() > 100) {
-            throw new IllegalArgumentException("Title must be 1 to 100 characters");
-        }
-        String id = UUID.randomUUID().toString();
+    /**
+     * Saves the upload under the given id and returns its content type, found by reading the
+     * file's first bytes (the browser's declared type is not trusted). Anything that is not
+     * MP4 or WebM is refused and nothing is left behind.
+     */
+    public String save(UUID id, InputStream data) throws IOException {
         Path temp = dir.resolve(id + ".part");
         try {
             Files.copy(data, temp);
-            Video video = new Video(id, title.strip(), detectType(temp), Instant.now(), Video.Status.PROCESSING);
+            String type = detectType(temp);
             Files.move(temp, file(id), StandardCopyOption.ATOMIC_MOVE);
-            writeDetails(video); // written last, so a listed video always has its file
-            return video;
+            return type;
         } finally {
             Files.deleteIfExists(temp);
         }
     }
 
-    public List<Video> list() throws IOException {
-        List<Video> videos = new ArrayList<>();
-        try (var paths = Files.newDirectoryStream(dir, "*.properties")) {
-            for (Path path : paths) {
-                videos.add(read(path));
+    /** Removes everything stored for a video. Used when recording the video in the database fails. */
+    public void delete(UUID id) {
+        for (Path path : new Path[] {file(id), thumbnailFile(id), smallFile(id)}) {
+            try {
+                Files.deleteIfExists(path);
+            } catch (IOException e) {
+                // best effort: a leftover file is harmless
             }
         }
-        videos.sort(Comparator.comparing(Video::uploadedAt).reversed());
-        return videos;
     }
 
-    public Optional<Video> find(String id) throws IOException {
-        // Only exact IDs from our own listing match, so a crafted path cannot escape the folder.
-        return list().stream().filter(v -> v.id().equals(id)).findFirst();
-    }
-
-    public Path file(String id) {
+    public Path file(UUID id) {
         return dir.resolve(id + ".video");
     }
 
-    public Path thumbnailFile(String id) {
+    public Path thumbnailFile(UUID id) {
         return dir.resolve(id + ".thumb.jpg");
     }
 
-    public Path smallFile(String id) {
+    public Path smallFile(UUID id) {
         return dir.resolve(id + ".small.mp4");
     }
 
-    /** Only the worker thread that owns a video changes its status, so no locking is needed yet. */
-    public void setStatus(String id, Video.Status status) throws IOException {
-        Video video = find(id).orElseThrow(() -> new IOException("Unknown video " + id));
-        writeDetails(new Video(video.id(), video.title(), video.contentType(), video.uploadedAt(), status));
-    }
-
-    /** Checks the file's first bytes; the browser's declared type is not trusted. */
     private static String detectType(Path path) throws IOException {
         byte[] head;
         try (InputStream in = Files.newInputStream(path)) {
@@ -90,30 +70,5 @@ public class VideoStore {
             return "video/webm";
         }
         throw new IllegalArgumentException("Only MP4 or WebM videos are accepted");
-    }
-
-    private void writeDetails(Video video) throws IOException {
-        Properties p = new Properties();
-        p.setProperty("id", video.id());
-        p.setProperty("title", video.title());
-        p.setProperty("contentType", video.contentType());
-        p.setProperty("uploadedAt", video.uploadedAt().toString());
-        p.setProperty("status", video.status().name());
-        Path temp = dir.resolve(video.id() + ".meta");
-        try (Writer out = Files.newBufferedWriter(temp)) {
-            p.store(out, null);
-        }
-        Files.move(temp, dir.resolve(video.id() + ".properties"), StandardCopyOption.ATOMIC_MOVE);
-    }
-
-    private static Video read(Path path) throws IOException {
-        Properties p = new Properties();
-        try (Reader in = Files.newBufferedReader(path)) {
-            p.load(in);
-        }
-        // Videos saved by step 1 have no status; treating them as PROCESSING upgrades them on startup.
-        Video.Status status = Video.Status.valueOf(p.getProperty("status", "PROCESSING"));
-        return new Video(p.getProperty("id"), p.getProperty("title"),
-                p.getProperty("contentType"), Instant.parse(p.getProperty("uploadedAt")), status);
     }
 }
