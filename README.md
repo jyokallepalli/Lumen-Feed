@@ -1,6 +1,6 @@
 # Lumen Feed
 
-A short-video app, in progress. Working today: accounts, upload, background processing, a feed with likes and follows. Planned: feed controls that show why each video appears.
+A short-video app, in progress. Working today: accounts, upload, background processing, a feed with likes and follows, and a "For you" feed you can steer: every video says why it is there, four sliders change the ranking, and "Less like this" hides a video and lowers its creator.
 
 ## Run it
 
@@ -41,7 +41,9 @@ Stop the database with `docker compose down` (add `-v` to also erase its data).
 | `POST /api/videos` | Upload (login needed). The uploader owns the video. |
 | `GET /api/videos/mine` | Your videos in every status (login needed). |
 | `GET /api/videos/{id}/stream`, `/thumbnail` | Play and poster. Public, because a `<video>` tag cannot send a token. |
-| `GET /api/feed?following=&after=&limit=` | Finished videos, newest first, with like counts. Open to visitors; `following=true` needs a login. |
+| `GET /api/feed?following=&after=&limit=` | "For you": ranked by your sliders, each video with a `why` list. `following=true`: newest first from people you follow (login needed). Open to visitors otherwise. |
+| `GET` / `PUT /api/me/preferences` | Your four sliders, 0 to 100 each (login needed). |
+| `PUT` / `DELETE /api/videos/{id}/less` | "Less like this" and undo (login needed). |
 | `PUT` / `DELETE /api/videos/{id}/like` | Like or unlike (login needed). Repeating is safe. |
 | `PUT` / `DELETE /api/users/{name}/follow` | Follow or unfollow (login needed). |
 | `GET /api/users/{name}` | Public profile with follower counts. |
@@ -52,7 +54,7 @@ Stop the database with `docker compose down` (add `-v` to also erase its data).
 3. Users, PostgreSQL, feed, likes, follows (done)
    - Part 1: PostgreSQL, migrations, sign up and log in (done)
    - Part 2: videos in the database, feed with paging, likes, follows (done)
-4. Feed controls and "Why am I seeing this?"
+4. Explainable, controllable feed: why, sliders, less like this (done; session limit comes later)
 5. Redis, Kafka, resumable uploads, load tests
 6. Own workflow engine
 7. Container runtime and AI titles and tags
@@ -70,7 +72,9 @@ Stop the database with `docker compose down` (add `-v` to also erase its data).
 - A wrong password and an unknown username give the same answer, with the same work done, so the API does not reveal which usernames exist.
 - The feed uses keyset paging: each page continues just below the last video you saw, so it stays fast and never skips or repeats a video when new ones arrive (OFFSET paging does both).
 - Likes and follows have composite primary keys, so a double like or follow is impossible even with two clicks at once. Repeating a request is safe.
-- Feed ordering is simply newest first for now. Step 4 replaces it with a ranking you can control and explain.
+- "For you" scores each video as a sum of four signals between 0 and 1: new (halves every 24 hours), popular (likes, capped at 50), from someone you follow, from someone you do not follow. Your sliders multiply the signals; each "less like this" about a creator subtracts 0.5 (up to three times). The "Why am I seeing this?" list shows exactly those terms, so the explanation is the calculation, not a story told afterwards.
+- Ranking is a pure Java class (`FeedRanker`) with no database or clock inside, so every rule has a unit test. The database only supplies the newest 200 finished videos you have not hidden.
+- "For you" pages by position in the ranked list, so a new upload or a moved slider between two page loads can shift things a little. Step 5 stores a snapshot in Redis to fix that.
 - Tests run against a real PostgreSQL started by Testcontainers, not an in-memory stand-in.
 
 ## Limits
@@ -81,3 +85,4 @@ The login token is kept in the browser's localStorage; a production app would us
 No limit on failed logins yet.
 Set `LUMEN_JWT_SECRET` (32+ characters) anywhere other than your laptop; the built-in default is public.
 Failed videos are not retried automatically yet.
+The ranking looks at the newest 200 videos only, and the weights are hand-picked, not learned.

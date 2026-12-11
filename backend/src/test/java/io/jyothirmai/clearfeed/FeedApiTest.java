@@ -106,8 +106,12 @@ class FeedApiTest {
                 .andExpect(jsonPath("$.items[0].followingOwner").value(true));
         mvc.perform(get("/api/feed").header("Authorization", Api.bearer(maya)))
                 .andExpect(jsonPath("$.items.length()").value(2))
-                .andExpect(jsonPath("$.items[0].title").value("from zed"))
-                .andExpect(jsonPath("$.items[0].followingOwner").value(false));
+                // Someone you follow outranks a newer stranger under the default sliders.
+                .andExpect(jsonPath("$.items[0].title").value("from omar"))
+                .andExpect(jsonPath("$.items[0].followingOwner").value(true))
+                .andExpect(jsonPath("$.items[0].why[0].factor").value("following"))
+                .andExpect(jsonPath("$.items[1].title").value("from zed"))
+                .andExpect(jsonPath("$.items[1].followingOwner").value(false));
     }
 
     @Test
