@@ -8,9 +8,9 @@ import java.util.UUID;
 public class VideoService {
     private final VideoStore store;
     private final VideoCatalog catalog;
-    private final ProcessingService processing;
+    private final VideoProcessing processing;
 
-    public VideoService(VideoStore store, VideoCatalog catalog, ProcessingService processing) {
+    public VideoService(VideoStore store, VideoCatalog catalog, VideoProcessing processing) {
         this.store = store;
         this.catalog = catalog;
         this.processing = processing;
@@ -29,7 +29,7 @@ public class VideoService {
             store.delete(id); // no row means nobody could ever find this file
             throw e;
         }
-        processing.submit(id);
+        processing.start(id);
         return video;
     }
 }

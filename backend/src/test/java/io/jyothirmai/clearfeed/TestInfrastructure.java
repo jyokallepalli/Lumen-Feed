@@ -21,7 +21,7 @@ import org.testcontainers.utility.DockerImageName;
  * them in Docker and removes them afterwards) and a do-nothing video processor, so tests need no ffmpeg.
  */
 @TestConfiguration(proxyBeanMethods = false)
-class TestInfrastructure {
+public class TestInfrastructure {
     @Bean
     @ServiceConnection // Spring points the datasource at this container automatically
     JdbcDatabaseContainer<?> postgres() {

@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -30,28 +32,24 @@ class VideoServiceTest {
         Path dir = Files.createTempDirectory("clearfeed");
         VideoStore store = new VideoStore(dir);
         InMemoryCatalog catalog = new InMemoryCatalog();
-        Video video;
-        try (ProcessingService processing = new ProcessingService(store, catalog, (in, t, s) -> { }, 1)) {
-            video = new VideoService(store, catalog, processing).upload(OWNER, "  Pasta in 30 seconds ", mp4());
-        } // closing waits for the background job
+        List<UUID> started = new ArrayList<>();
+        Video video = new VideoService(store, catalog, started::add).upload(OWNER, "  Pasta in 30 seconds ", mp4());
         assertEquals("Pasta in 30 seconds", video.title());
         assertEquals(OWNER, video.ownerId());
         assertEquals("video/mp4", video.contentType());
         assertEquals(Video.Status.PROCESSING, video.status());
         assertTrue(Files.exists(store.file(video.id())));
-        assertEquals(Video.Status.READY, catalog.find(video.id()).orElseThrow().status());
+        assertEquals(List.of(video.id()), started); // processing is started exactly once, for this video
     }
 
     @Test
     void aBadTitleIsRefusedBeforeAnythingIsSaved() throws Exception {
         Path dir = Files.createTempDirectory("clearfeed");
         InMemoryCatalog catalog = new InMemoryCatalog();
-        try (ProcessingService processing = new ProcessingService(new VideoStore(dir), catalog, (in, t, s) -> { }, 1)) {
-            VideoService service = new VideoService(new VideoStore(dir), catalog, processing);
-            assertThrows(IllegalArgumentException.class, () -> service.upload(OWNER, " ", mp4()));
-            assertThrows(IllegalArgumentException.class, () -> service.upload(OWNER, null, mp4()));
-            assertThrows(IllegalArgumentException.class, () -> service.upload(OWNER, "x".repeat(101), mp4()));
-        }
+        VideoService service = new VideoService(new VideoStore(dir), catalog, id -> { });
+        assertThrows(IllegalArgumentException.class, () -> service.upload(OWNER, " ", mp4()));
+        assertThrows(IllegalArgumentException.class, () -> service.upload(OWNER, null, mp4()));
+        assertThrows(IllegalArgumentException.class, () -> service.upload(OWNER, "x".repeat(101), mp4()));
         assertEquals(0L, fileCount(dir));
         assertEquals(0, catalog.size());
     }
@@ -60,11 +58,9 @@ class VideoServiceTest {
     void aNonVideoLeavesNoFileAndNoRecord() throws Exception {
         Path dir = Files.createTempDirectory("clearfeed");
         InMemoryCatalog catalog = new InMemoryCatalog();
-        try (ProcessingService processing = new ProcessingService(new VideoStore(dir), catalog, (in, t, s) -> { }, 1)) {
-            VideoService service = new VideoService(new VideoStore(dir), catalog, processing);
-            assertThrows(IllegalArgumentException.class,
-                    () -> service.upload(OWNER, "notes", new ByteArrayInputStream("just some text here".getBytes())));
-        }
+        VideoService service = new VideoService(new VideoStore(dir), catalog, id -> { });
+        assertThrows(IllegalArgumentException.class,
+                () -> service.upload(OWNER, "notes", new ByteArrayInputStream("just some text here".getBytes())));
         assertEquals(0L, fileCount(dir));
         assertEquals(0, catalog.size());
     }
@@ -79,10 +75,8 @@ class VideoServiceTest {
                 throw new IllegalStateException("database is down");
             }
         };
-        try (ProcessingService processing = new ProcessingService(store, broken, (in, t, s) -> { }, 1)) {
-            VideoService service = new VideoService(store, broken, processing);
-            assertThrows(IllegalStateException.class, () -> service.upload(OWNER, "clip", mp4()));
-        }
+        VideoService service = new VideoService(store, broken, id -> { });
+        assertThrows(IllegalStateException.class, () -> service.upload(OWNER, "clip", mp4()));
         assertEquals(0L, fileCount(dir));
     }
 }

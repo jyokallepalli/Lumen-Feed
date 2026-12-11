@@ -21,6 +21,8 @@ public class WebConfig implements WebMvcConfigurer {
                 "/api/videos/mine",
                 "/api/videos/*/like",
                 "/api/videos/*/less",
+                "/api/videos/*/run",
+                "/api/llm/stats",
                 "/api/me/preferences",
                 "/api/users/*/follow");
         // Works for visitors too, but knows who you are when you are logged in.
