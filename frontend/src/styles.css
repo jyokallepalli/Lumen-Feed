@@ -8,3 +8,13 @@ h2 { font-size: 1rem; }
 [role='alert'] { color: #d33; }
 .placeholder { display: grid; place-items: center; height: 240px; border-radius: 8px; background: #8883; }
 .placeholder.failed { color: #d33; }
+
+.auth { margin-bottom: 16px; }
+.auth-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.auth.signed-in { display: flex; justify-content: space-between; align-items: center; }
+.tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }
+.tabs button[aria-pressed='true'] { font-weight: 700; outline: 2px solid currentColor; }
+.meta { display: flex; align-items: center; gap: 8px; }
+.meta span { flex: 1; opacity: 0.8; }
+.like[aria-pressed='true'] { font-weight: 700; }
+.more { width: 100%; margin-bottom: 24px; }

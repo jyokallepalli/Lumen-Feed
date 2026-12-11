@@ -1,32 +1,112 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import AuthPanel from './AuthPanel'
+import VideoCard from './VideoCard'
+import {
+  fetchFeed,
+  fetchMine,
+  setFollow,
+  setLike,
+  uploadVideo,
+  type FeedItem,
+  type MyVideo,
+} from './api'
+import { fetchMe, loadToken, saveToken, type PublicUser } from './auth'
 
-type Status = 'PROCESSING' | 'READY' | 'FAILED'
-type Video = { id: string; title: string; uploadedAt: string; status: Status }
-
-async function fetchVideos(): Promise<Video[]> {
-  const response = await fetch('/api/videos')
-  if (!response.ok) throw new Error('Could not load videos. Is the backend running?')
-  return response.json()
-}
+type Tab = 'all' | 'following' | 'mine'
 
 export default function App() {
-  const [videos, setVideos] = useState<Video[]>([])
+  const [user, setUser] = useState<PublicUser | null>(null)
+  const [tab, setTab] = useState<Tab>('all')
+  const [items, setItems] = useState<FeedItem[]>([])
+  const [cursor, setCursor] = useState<string | null>(null)
+  const [mine, setMine] = useState<MyVideo[]>([])
   const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
   const [uploading, setUploading] = useState(false)
 
-  const refresh = () => fetchVideos().then(setVideos).catch((e: Error) => setError(e.message))
+  const fail = (e: unknown) => setError((e as Error).message)
 
+  // If a saved login exists, check it is still valid (tokens expire after 24 hours).
   useEffect(() => {
-    refresh()
+    const token = loadToken()
+    if (!token) return
+    fetchMe(token)
+      .then((me) => {
+        if (me) setUser(me)
+        else saveToken(null)
+      })
+      .catch(() => {})
   }, [])
 
-  // While anything is still processing, check again every 2 seconds. The timer stops by itself.
-  const anyProcessing = videos.some((v) => v.status === 'PROCESSING')
+  // Tabs that need a login fall back to the main feed when you log out.
+  useEffect(() => {
+    if (!user && tab !== 'all') setTab('all')
+  }, [user, tab])
+
+  // Load the first page whenever the tab or the signed-in person changes.
+  const userId = user?.id
+  useEffect(() => {
+    if (!userId && tab !== 'all') return
+    let stale = false
+    setError('')
+    setLoading(true)
+    const load =
+      tab === 'mine'
+        ? fetchMine().then((videos) => !stale && setMine(videos))
+        : fetchFeed(tab === 'following', null).then((page) => {
+            if (stale) return
+            setItems(page.items)
+            setCursor(page.nextCursor)
+          })
+    load.catch((e) => !stale && fail(e)).finally(() => !stale && setLoading(false))
+    return () => {
+      stale = true
+    }
+  }, [tab, userId])
+
+  // While one of your videos is processing, check again every 2 seconds. The timer stops by itself.
+  const anyProcessing = tab === 'mine' && mine.some((v) => v.status === 'PROCESSING')
   useEffect(() => {
     if (!anyProcessing) return
-    const timer = setInterval(refresh, 2000)
+    const timer = setInterval(() => fetchMine().then(setMine).catch(fail), 2000)
     return () => clearInterval(timer)
   }, [anyProcessing])
+
+  async function loadMore() {
+    if (!cursor) return
+    setLoading(true)
+    try {
+      const page = await fetchFeed(tab === 'following', cursor)
+      setItems((current) => [...current, ...page.items])
+      setCursor(page.nextCursor)
+    } catch (e) {
+      fail(e)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function like(item: FeedItem) {
+    try {
+      const state = await setLike(item.id, !item.likedByMe)
+      setItems((all) =>
+        all.map((i) => (i.id === item.id ? { ...i, likedByMe: state.liked, likeCount: state.likeCount } : i)),
+      )
+    } catch (e) {
+      fail(e)
+    }
+  }
+
+  async function follow(item: FeedItem) {
+    try {
+      const profile = await setFollow(item.ownerUsername, !item.followingOwner)
+      setItems((all) =>
+        all.map((i) => (i.ownerId === item.ownerId ? { ...i, followingOwner: profile.followedByMe } : i)),
+      )
+    } catch (e) {
+      fail(e)
+    }
+  }
 
   async function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -34,15 +114,12 @@ export default function App() {
     setError('')
     setUploading(true)
     try {
-      const response = await fetch('/api/videos', { method: 'POST', body: new FormData(form) })
-      if (!response.ok) {
-        const problem = await response.json().catch(() => null)
-        throw new Error(problem?.detail ?? `Upload failed (${response.status})`)
-      }
+      await uploadVideo(new FormData(form))
       form.reset()
-      await refresh()
+      if (tab === 'mine') setMine(await fetchMine())
+      else setTab('mine') // switching tabs loads your list, where "Processing…" appears
     } catch (e) {
-      setError((e as Error).message)
+      fail(e)
     } finally {
       setUploading(false)
     }
@@ -51,31 +128,69 @@ export default function App() {
   return (
     <main>
       <h1>Lumen Feed</h1>
-      <form onSubmit={upload}>
-        <input name="title" placeholder="Title" aria-label="Title" maxLength={100} required />
-        <input name="file" type="file" aria-label="Video file" accept="video/mp4,video/webm" required />
-        <button disabled={uploading}>{uploading ? 'Uploading…' : 'Upload'}</button>
-      </form>
+      <AuthPanel user={user} onUser={setUser} />
+
+      <nav className="tabs">
+        <button type="button" aria-pressed={tab === 'all'} onClick={() => setTab('all')}>
+          For you
+        </button>
+        <button type="button" aria-pressed={tab === 'following'} disabled={!user} onClick={() => setTab('following')}>
+          Following
+        </button>
+        <button type="button" aria-pressed={tab === 'mine'} disabled={!user} onClick={() => setTab('mine')}>
+          My videos
+        </button>
+      </nav>
+
+      {user && (
+        <form onSubmit={upload}>
+          <input name="title" placeholder="Title" aria-label="Title" maxLength={100} required />
+          <input name="file" type="file" aria-label="Video file" accept="video/mp4,video/webm" required />
+          <button disabled={uploading}>{uploading ? 'Uploading…' : 'Upload'}</button>
+        </form>
+      )}
+
       {error && <p role="alert">{error}</p>}
-      {videos.length === 0 && !error && <p>No videos yet.</p>}
-      {videos.map((video) => (
-        <article key={video.id}>
-          {video.status === 'READY' && (
-            <video
-              src={`/api/videos/${video.id}/stream`}
-              poster={`/api/videos/${video.id}/thumbnail`}
-              controls
-              preload="metadata"
-              playsInline
-            />
+
+      {tab !== 'mine' && (
+        <>
+          {items.length === 0 && !loading && !error && (
+            <p>{tab === 'following' ? 'Nobody you follow has posted yet.' : 'No videos yet. Sign up and upload one!'}</p>
           )}
-          {video.status === 'PROCESSING' && <div className="placeholder">Processing…</div>}
-          {video.status === 'FAILED' && (
-            <div className="placeholder failed">Processing failed. Try a different file.</div>
+          {items.map((item) => (
+            <VideoCard key={item.id} item={item} me={user} onLike={like} onFollow={follow} />
+          ))}
+          {cursor && (
+            <button type="button" className="more" disabled={loading} onClick={loadMore}>
+              {loading ? 'Loading…' : 'Load more'}
+            </button>
           )}
-          <h2>{video.title}</h2>
-        </article>
-      ))}
+        </>
+      )}
+
+      {tab === 'mine' && (
+        <>
+          {mine.length === 0 && !loading && !error && <p>You have not uploaded anything yet.</p>}
+          {mine.map((video) => (
+            <article key={video.id}>
+              {video.status === 'READY' && (
+                <video
+                  src={`/api/videos/${video.id}/stream`}
+                  poster={`/api/videos/${video.id}/thumbnail`}
+                  controls
+                  preload="metadata"
+                  playsInline
+                />
+              )}
+              {video.status === 'PROCESSING' && <div className="placeholder">Processing…</div>}
+              {video.status === 'FAILED' && (
+                <div className="placeholder failed">Processing failed. Try a different file.</div>
+              )}
+              <h2>{video.title}</h2>
+            </article>
+          ))}
+        </>
+      )}
     </main>
   )
 }
