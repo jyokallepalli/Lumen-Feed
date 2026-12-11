@@ -14,6 +14,7 @@ export type FeedItem = {
   likedByMe: boolean
   followingOwner: boolean
   why: Reason[]
+  views: number
 }
 export type Prefs = { recency: number; popularity: number; following: number; discovery: number }
 export type FeedPage = { items: FeedItem[]; nextCursor: string | null }
@@ -56,3 +57,6 @@ export const savePrefs = (prefs: Prefs) =>
   })
 export const setLessLikeThis = (id: string, less: boolean) =>
   request<{ hidden: boolean }>(`/api/videos/${id}/less`, { method: less ? 'PUT' : 'DELETE' })
+
+/** "I started playing this." Fire and forget: a failed view count must never get in the way of playing. */
+export const recordView = (id: string) => request<unknown>(`/api/videos/${id}/view`, { method: 'POST' }).catch(() => {})

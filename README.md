@@ -1,6 +1,6 @@
 # Lumen Feed
 
-A short-video app, in progress. Working today: accounts, upload, background processing, a feed with likes and follows, and a "For you" feed you can steer: every video says why it is there, four sliders change the ranking, and "Less like this" hides a video and lowers its creator. The ranked feed is kept as a snapshot in Redis, so paging is stable and a busy feed is cheap.
+A short-video app, in progress. Working today: accounts, upload, background processing, a feed with likes and follows, and a "For you" feed you can steer: every video says why it is there, four sliders change the ranking, and "Less like this" hides a video and lowers its creator. The ranked feed is kept as a snapshot in Redis, so paging is stable and a busy feed is cheap. Playing a video sends an event through Kafka, and a consumer counts the views.
 
 ## Run it
 
@@ -11,13 +11,13 @@ Install FFmpeg on Windows, then open a *new* terminal and check it:
     winget install Gyan.FFmpeg
     ffmpeg -version
 
-Start the database and Redis (once per session; the database keeps its data between runs, Redis is only a cache):
+Start the database, Redis and Kafka (once per session; the database keeps its data between runs, Redis and Kafka hold nothing you need to keep):
 
     docker compose up -d
 
-The database listens on port 5433 and Redis on 6380 (not the usual 5432 and 6379), so they cannot clash with ones installed on your computer.
+The database listens on port 5433, Redis on 6380 and Kafka on 19092 (not the usual ports), so they cannot clash with ones installed on your computer. Kafka takes about half a minute to be ready after `docker compose up -d`.
 
-Terminal 1 (`mvn test` needs Docker running, because the tests start their own throwaway PostgreSQL and Redis):
+Terminal 1 (`mvn test` needs Docker running, because the tests start their own throwaway PostgreSQL, Redis and Kafka):
 
     cd backend
     mvn test
@@ -46,6 +46,7 @@ Stop the database with `docker compose down` (add `-v` to also erase its data).
 | `PUT` / `DELETE /api/videos/{id}/less` | "Less like this" and undo (login needed). |
 | `PUT` / `DELETE /api/videos/{id}/like` | Like or unlike (login needed). Repeating is safe. |
 | `PUT` / `DELETE /api/users/{name}/follow` | Follow or unfollow (login needed). |
+| `POST /api/videos/{id}/view` | "I started playing this." Answers 202 at once; Kafka and a consumer do the counting. Open to visitors. |
 | `GET /api/users/{name}` | Public profile with follower counts. |
 
 ## Roadmap
@@ -57,7 +58,7 @@ Stop the database with `docker compose down` (add `-v` to also erase its data).
 4. Explainable, controllable feed: why, sliders, less like this (done; session limit comes later)
 5. Redis, Kafka, load tests
    - Part 1: Redis feed snapshots and a load test (done)
-   - Part 2: Kafka events and view counts
+   - Part 2: Kafka view events, counted by a consumer (done)
    - Resumable uploads are postponed (not needed to finish this step)
 6. Own workflow engine
 7. Container runtime and AI titles and tags
@@ -81,7 +82,9 @@ Stop the database with `docker compose down` (add `-v` to also erase its data).
 - The ranked feed is saved as a snapshot per viewer: one Redis list holding the whole ranked order (about 200 entries), read a page at a time with LRANGE. Because every page comes from the same snapshot, a new upload or like cannot shift the pages while you scroll. A viewer's next first page reuses the snapshot for 30 seconds; liking, following, moving a slider or "less like this" makes the next feed rank fresh at once. Every key expires by itself (snapshots after 5 minutes).
 - Visitors who are not logged in share one snapshot, which is where the cache helps most.
 - Redis holds only copies. If it is down or a snapshot is unreadable, the feed is ranked from PostgreSQL as before; the cache is never the reason the feed fails. This is tested.
-- Snapshot entries are written in a small hand-made text format (`SnapshotCodec`) with round-trip tests. Like counts inside a snapshot can be up to 5 minutes old.
+- A view is an event, not a database write in the web request. `POST /view` puts the event on the Kafka topic `video-events` (keyed by video, so one video's views stay in order) and returns 202 straight away. A consumer in the same app reads the topic and adds to `video_stats`. If Kafka is down the event is dropped and logged (a view count is not worth a failed play); the request waits at most 2 seconds for the broker.
+- Kafka delivers at least once, so the same event can arrive twice. Each event has an id, and one SQL statement records the id and adds the view together: a repeat adds nothing. A message nobody can read is logged and skipped, so it cannot block the queue; a database error is retried by Kafka and stays safe because of the id check.
+- Snapshot entries are written in a small hand-made text format (`SnapshotCodec`) with round-trip tests. Like and view counts inside a snapshot can be up to 5 minutes old.
 
 ## Load test
 Seed fake data (200 users, 3,000 videos, 40,000 likes), then measure the feed with and without the cache:
@@ -101,4 +104,5 @@ No limit on failed logins yet.
 Set `LUMEN_JWT_SECRET` (32+ characters) anywhere other than your laptop; the built-in default is public.
 Failed videos are not retried automatically yet.
 The "Following" tab is not cached.
+Every play counts as a view and there is no rate limit, so a person can inflate a count by calling the endpoint in a loop. `processed_events` is never pruned. One Kafka broker and one consumer: this shows the pattern, not high availability.
 The ranking looks at the newest 200 videos only, and the weights are hand-picked, not learned.

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import type { FeedItem } from './api'
+import { useRef, useState } from 'react'
+import { recordView, type FeedItem } from './api'
 import type { PublicUser } from './auth'
 
 type Props = {
@@ -12,6 +12,7 @@ type Props = {
 
 export default function VideoCard({ item, me, onLike, onFollow, onLess }: Props) {
   const [showWhy, setShowWhy] = useState(false)
+  const counted = useRef(false) // one view per card, however often it is paused and resumed
   const mine = me?.id === item.ownerId
   return (
     <article>
@@ -21,10 +22,17 @@ export default function VideoCard({ item, me, onLike, onFollow, onLess }: Props)
         controls
         preload="metadata"
         playsInline
+        onPlay={() => {
+          if (counted.current) return
+          counted.current = true
+          recordView(item.id)
+        }}
       />
       <h2>{item.title}</h2>
       <div className="meta">
-        <span>@{item.ownerUsername}</span>
+        <span>
+          @{item.ownerUsername} · {item.views} {item.views === 1 ? 'view' : 'views'}
+        </span>
         {me && !mine && (
           <button type="button" onClick={() => onFollow(item)}>
             {item.followingOwner ? 'Following' : 'Follow'}
