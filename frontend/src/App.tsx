@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import AuthPanel from './AuthPanel'
 import PreferencePanel from './PreferencePanel'
+import MyVideoCard from './MyVideoCard'
 import VideoCard from './VideoCard'
 import {
   fetchFeed,
@@ -210,22 +211,7 @@ export default function App() {
         <>
           {mine.length === 0 && !loading && !error && <p>You have not uploaded anything yet.</p>}
           {mine.map((video) => (
-            <article key={video.id}>
-              {video.status === 'READY' && (
-                <video
-                  src={`/api/videos/${video.id}/stream`}
-                  poster={`/api/videos/${video.id}/thumbnail`}
-                  controls
-                  preload="metadata"
-                  playsInline
-                />
-              )}
-              {video.status === 'PROCESSING' && <div className="placeholder">Processing…</div>}
-              {video.status === 'FAILED' && (
-                <div className="placeholder failed">Processing failed. Try a different file.</div>
-              )}
-              <h2>{video.title}</h2>
-            </article>
+            <MyVideoCard key={video.id} video={video} />
           ))}
         </>
       )}

@@ -30,3 +30,12 @@ h2 { font-size: 1rem; }
 .tune label small { display: block; opacity: 0.7; }
 .tune label input { grid-column: 1 / -1; padding: 0; }
 .toast { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-radius: 8px; background: #8882; }
+
+.ai { display: grid; gap: 4px; margin: 0 0 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { padding: 2px 8px; border-radius: 999px; background: #8882; font-size: 0.85rem; }
+.steps { list-style: none; margin: 8px 0 0; padding: 0; }
+.steps li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 4px 0; }
+.steps li small { grid-column: 1 / -1; color: #d33; word-break: break-word; }
+.steps li.succeeded span:nth-of-type(2) { color: #2a8a4a; }
+.steps li.failed span:nth-of-type(2), .steps li.abandoned span:nth-of-type(2) { color: #d33; }

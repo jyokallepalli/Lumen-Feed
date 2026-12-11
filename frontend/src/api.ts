@@ -60,3 +60,19 @@ export const setLessLikeThis = (id: string, less: boolean) =>
 
 /** "I started playing this." Fire and forget: a failed view count must never get in the way of playing. */
 export const recordView = (id: string) => request<unknown>(`/api/videos/${id}/view`, { method: 'POST' }).catch(() => {})
+
+export type RunStep = {
+  step: string
+  attempt: number
+  outcome: 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'ABANDONED'
+  startedAt: string
+  finishedAt: string | null
+  error: string | null
+}
+export type RunView = { status: 'RUNNING' | 'SUCCEEDED' | 'FAILED'; error: string | null; steps: RunStep[] }
+export type Description = { title: string; tags: string[]; provider: string }
+
+/** What happened to one of your uploads, step by step. */
+export const fetchRun = (id: string) => request<RunView>(`/api/videos/${id}/run`)
+/** The suggested title and tags (a 404 means "not written yet"). */
+export const fetchDescription = (id: string) => request<Description>(`/api/videos/${id}/ai`)
