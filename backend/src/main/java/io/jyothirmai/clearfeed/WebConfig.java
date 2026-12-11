@@ -20,6 +20,8 @@ public class WebConfig implements WebMvcConfigurer {
                 "/api/videos",            // upload
                 "/api/videos/mine",
                 "/api/videos/*/like",
+                "/api/videos/*/less",
+                "/api/me/preferences",
                 "/api/users/*/follow");
         // Works for visitors too, but knows who you are when you are logged in.
         registry.addInterceptor(new AuthInterceptor(tokens, false)).addPathPatterns(

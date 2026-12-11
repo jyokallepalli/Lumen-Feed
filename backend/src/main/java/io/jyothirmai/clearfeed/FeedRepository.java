@@ -18,7 +18,8 @@ public class FeedRepository {
             rs.getObject("uploaded_at", OffsetDateTime.class).toInstant(),
             rs.getLong("like_count"),
             rs.getBoolean("liked_by_me"),
-            rs.getBoolean("following_owner"));
+            rs.getBoolean("following_owner"),
+            List.of());
 
     private final JdbcClient jdbc;
 
@@ -58,5 +59,36 @@ public class FeedRepository {
             spec = spec.param("after", after);
         }
         return spec.query(MAPPER).list();
+    }
+
+    /** How many of the newest videos the ranked feed considers. */
+    static final int POOL_SIZE = 200;
+
+    /**
+     * The newest READY videos this viewer has not hidden, each with how often they asked for
+     * less from its creator. The ranker orders them; ranking in Java keeps the rules testable.
+     */
+    public List<FeedRanker.Candidate> candidates(UUID viewer) {
+        return jdbc.sql("""
+                        SELECT v.id, v.title, v.owner_id, u.username AS owner_username, v.uploaded_at,
+                               (SELECT count(*) FROM likes l WHERE l.video_id = v.id) AS like_count,
+                               EXISTS (SELECT 1 FROM likes l
+                                       WHERE l.video_id = v.id AND l.user_id = :viewer) AS liked_by_me,
+                               EXISTS (SELECT 1 FROM follows f
+                                       WHERE f.follower_id = :viewer AND f.followee_id = v.owner_id) AS following_owner,
+                               (SELECT count(*) FROM feed_feedback ff
+                                WHERE ff.user_id = :viewer AND ff.owner_id = v.owner_id) AS less_from_owner
+                        FROM videos v
+                        JOIN users u ON u.id = v.owner_id
+                        WHERE v.status = 'READY'
+                          AND NOT EXISTS (SELECT 1 FROM feed_feedback ff
+                                          WHERE ff.user_id = :viewer AND ff.video_id = v.id)
+                        ORDER BY v.uploaded_at DESC, v.id DESC
+                        LIMIT :pool
+                        """)
+                .param("viewer", viewer == null ? NOBODY : viewer)
+                .param("pool", POOL_SIZE)
+                .query((rs, row) -> new FeedRanker.Candidate(MAPPER.mapRow(rs, row), rs.getInt("less_from_owner")))
+                .list();
     }
 }

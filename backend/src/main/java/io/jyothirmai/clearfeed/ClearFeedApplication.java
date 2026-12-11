@@ -49,6 +49,11 @@ public class ClearFeedApplication {
     }
 
     @Bean
+    PreferenceRepository preferenceRepository(JdbcClient jdbc) {
+        return new PreferenceRepository(jdbc);
+    }
+
+    @Bean
     SocialRepository socialRepository(JdbcClient jdbc) {
         return new SocialRepository(jdbc);
     }
