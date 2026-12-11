@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { FeedItem } from './api'
 import type { PublicUser } from './auth'
 
@@ -6,9 +7,11 @@ type Props = {
   me: PublicUser | null
   onLike: (item: FeedItem) => void
   onFollow: (item: FeedItem) => void
+  onLess: (item: FeedItem) => void
 }
 
-export default function VideoCard({ item, me, onLike, onFollow }: Props) {
+export default function VideoCard({ item, me, onLike, onFollow, onLess }: Props) {
+  const [showWhy, setShowWhy] = useState(false)
   const mine = me?.id === item.ownerId
   return (
     <article>
@@ -38,6 +41,31 @@ export default function VideoCard({ item, me, onLike, onFollow }: Props) {
           {item.likedByMe ? '♥' : '♡'} {item.likeCount}
         </button>
       </div>
+      <div className="meta">
+        <button type="button" className="link" aria-expanded={showWhy} onClick={() => setShowWhy(!showWhy)}>
+          Why am I seeing this?
+        </button>
+        {me && !mine && (
+          <button type="button" className="link" onClick={() => onLess(item)}>
+            Less like this
+          </button>
+        )}
+      </div>
+      {showWhy && (
+        <ul className="why" aria-label="Why you are seeing this video">
+          {item.why.map((reason) => (
+            <li key={reason.factor}>
+              <span>{reason.text}</span>
+              {reason.points !== 0 && (
+                <b className={reason.points < 0 ? 'minus' : 'plus'}>
+                  {reason.points > 0 ? '+' : ''}
+                  {reason.points}
+                </b>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </article>
   )
 }

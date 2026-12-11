@@ -1,10 +1,12 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import AuthPanel from './AuthPanel'
+import PreferencePanel from './PreferencePanel'
 import VideoCard from './VideoCard'
 import {
   fetchFeed,
   fetchMine,
   setFollow,
+  setLessLikeThis,
   setLike,
   uploadVideo,
   type FeedItem,
@@ -23,8 +25,12 @@ export default function App() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [hidden, setHidden] = useState<FeedItem | null>(null)
 
   const fail = (e: unknown) => setError((e as Error).message)
+  const failMessage = useCallback((message: string) => setError(message), [])
+  const reload = useCallback(() => setReloadKey((k) => k + 1), [])
 
   // If a saved login exists, check it is still valid (tokens expire after 24 hours).
   useEffect(() => {
@@ -62,7 +68,7 @@ export default function App() {
     return () => {
       stale = true
     }
-  }, [tab, userId])
+  }, [tab, userId, reloadKey])
 
   // While one of your videos is processing, check again every 2 seconds. The timer stops by itself.
   const anyProcessing = tab === 'mine' && mine.some((v) => v.status === 'PROCESSING')
@@ -103,6 +109,27 @@ export default function App() {
       setItems((all) =>
         all.map((i) => (i.ownerId === item.ownerId ? { ...i, followingOwner: profile.followedByMe } : i)),
       )
+    } catch (e) {
+      fail(e)
+    }
+  }
+
+  async function less(item: FeedItem) {
+    try {
+      await setLessLikeThis(item.id, true)
+      setItems((all) => all.filter((i) => i.id !== item.id))
+      setHidden(item)
+    } catch (e) {
+      fail(e)
+    }
+  }
+
+  async function undoLess() {
+    if (!hidden) return
+    try {
+      await setLessLikeThis(hidden.id, false)
+      setHidden(null)
+      reload()
     } catch (e) {
       fail(e)
     }
@@ -152,13 +179,24 @@ export default function App() {
 
       {error && <p role="alert">{error}</p>}
 
+      {user && tab === 'all' && <PreferencePanel onChanged={reload} onError={failMessage} />}
+
+      {hidden && (
+        <p className="toast" role="status">
+          Hidden. You will see less from @{hidden.ownerUsername}.{' '}
+          <button type="button" className="link" onClick={undoLess}>
+            Undo
+          </button>
+        </p>
+      )}
+
       {tab !== 'mine' && (
         <>
           {items.length === 0 && !loading && !error && (
             <p>{tab === 'following' ? 'Nobody you follow has posted yet.' : 'No videos yet. Sign up and upload one!'}</p>
           )}
           {items.map((item) => (
-            <VideoCard key={item.id} item={item} me={user} onLike={like} onFollow={follow} />
+            <VideoCard key={item.id} item={item} me={user} onLike={like} onFollow={follow} onLess={less} />
           ))}
           {cursor && (
             <button type="button" className="more" disabled={loading} onClick={loadMore}>

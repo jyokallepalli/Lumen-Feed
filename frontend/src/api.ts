@@ -2,6 +2,8 @@ import { loadToken } from './auth'
 
 export type Status = 'PROCESSING' | 'READY' | 'FAILED'
 
+export type Reason = { factor: string; text: string; points: number }
+
 export type FeedItem = {
   id: string
   title: string
@@ -11,7 +13,9 @@ export type FeedItem = {
   likeCount: number
   likedByMe: boolean
   followingOwner: boolean
+  why: Reason[]
 }
+export type Prefs = { recency: number; popularity: number; following: number; discovery: number }
 export type FeedPage = { items: FeedItem[]; nextCursor: string | null }
 export type MyVideo = { id: string; title: string; uploadedAt: string; status: Status }
 export type LikeState = { liked: boolean; likeCount: number }
@@ -43,3 +47,12 @@ export const setLike = (id: string, liked: boolean) =>
 export const setFollow = (username: string, follow: boolean) =>
   request<Profile>(`/api/users/${encodeURIComponent(username)}/follow`, { method: follow ? 'PUT' : 'DELETE' })
 export const uploadVideo = (form: FormData) => request<MyVideo>('/api/videos', { method: 'POST', body: form })
+export const fetchPrefs = () => request<Prefs>('/api/me/preferences')
+export const savePrefs = (prefs: Prefs) =>
+  request<Prefs>('/api/me/preferences', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(prefs),
+  })
+export const setLessLikeThis = (id: string, less: boolean) =>
+  request<{ hidden: boolean }>(`/api/videos/${id}/less`, { method: less ? 'PUT' : 'DELETE' })
