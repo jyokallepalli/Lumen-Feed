@@ -5,12 +5,15 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import org.springframework.beans.factory.annotation.Value;
+import org.apache.kafka.clients.admin.NewTopic;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.kafka.config.TopicBuilder;
+import org.springframework.kafka.core.KafkaTemplate;
 
 @SpringBootApplication
 public class ClearFeedApplication {
@@ -66,6 +69,27 @@ public class ClearFeedApplication {
                             @Value("${lumen.feed.reuse-seconds}") long reuseSeconds) {
         return new FeedService(feed::candidates, preferences::get, cache,
                 Duration.ofSeconds(reuseSeconds), Clock.systemUTC());
+    }
+
+    @Bean
+    NewTopic videoEventsTopic() {
+        return TopicBuilder.name(ViewTracker.TOPIC).partitions(3).replicas(1).build();
+    }
+
+    @Bean
+    ViewTracker viewTracker(KafkaTemplate<String, String> kafka) {
+        // Keyed by video, so all views of one video go to one partition and stay in order.
+        return new ViewTracker(event -> kafka.send(ViewTracker.TOPIC, event.videoId().toString(), event.encode()));
+    }
+
+    @Bean
+    VideoStatsRepository videoStatsRepository(JdbcClient jdbc) {
+        return new VideoStatsRepository(jdbc);
+    }
+
+    @Bean
+    ViewEventListener viewEventListener(VideoStatsRepository stats) {
+        return new ViewEventListener(stats);
     }
 
     @Bean

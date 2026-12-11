@@ -19,7 +19,8 @@ public class FeedRepository {
             rs.getLong("like_count"),
             rs.getBoolean("liked_by_me"),
             rs.getBoolean("following_owner"),
-            List.of());
+            List.of(),
+            rs.getLong("views"));
 
     private final JdbcClient jdbc;
 
@@ -39,9 +40,11 @@ public class FeedRepository {
                        EXISTS (SELECT 1 FROM likes l
                                WHERE l.video_id = v.id AND l.user_id = :viewer) AS liked_by_me,
                        EXISTS (SELECT 1 FROM follows f
-                               WHERE f.follower_id = :viewer AND f.followee_id = v.owner_id) AS following_owner
+                               WHERE f.follower_id = :viewer AND f.followee_id = v.owner_id) AS following_owner,
+                       COALESCE(vs.views, 0) AS views
                 FROM videos v
                 JOIN users u ON u.id = v.owner_id
+                LEFT JOIN video_stats vs ON vs.video_id = v.id
                 WHERE v.status = 'READY'
                 """);
         if (followingOnly) {
@@ -77,9 +80,11 @@ public class FeedRepository {
                                EXISTS (SELECT 1 FROM follows f
                                        WHERE f.follower_id = :viewer AND f.followee_id = v.owner_id) AS following_owner,
                                (SELECT count(*) FROM feed_feedback ff
-                                WHERE ff.user_id = :viewer AND ff.owner_id = v.owner_id) AS less_from_owner
+                                WHERE ff.user_id = :viewer AND ff.owner_id = v.owner_id) AS less_from_owner,
+                               COALESCE(vs.views, 0) AS views
                         FROM videos v
                         JOIN users u ON u.id = v.owner_id
+                        LEFT JOIN video_stats vs ON vs.video_id = v.id
                         WHERE v.status = 'READY'
                           AND NOT EXISTS (SELECT 1 FROM feed_feedback ff
                                           WHERE ff.user_id = :viewer AND ff.video_id = v.id)

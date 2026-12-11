@@ -37,15 +37,16 @@ final class SnapshotCodec {
                 Long.toString(item.likeCount()),
                 item.likedByMe() ? "1" : "0",
                 item.followingOwner() ? "1" : "0",
-                why.toString());
+                why.toString(),
+                Long.toString(item.views()));
     }
 
     /** Throws IllegalArgumentException for anything that is not a line this class wrote. */
     static FeedItem decode(String line) {
         try {
             String[] f = line.split(String.valueOf(FIELD), -1);
-            if (f.length != 9) {
-                throw new IllegalArgumentException("expected 9 fields, found " + f.length);
+            if (f.length != 10) {
+                throw new IllegalArgumentException("expected 10 fields, found " + f.length);
             }
             List<Reason> why = new ArrayList<>();
             if (!f[8].isEmpty()) {
@@ -59,7 +60,7 @@ final class SnapshotCodec {
             }
             return new FeedItem(UUID.fromString(f[0]), f[1], UUID.fromString(f[2]), f[3],
                     Instant.parse(f[4]), Long.parseLong(f[5]), "1".equals(f[6]), "1".equals(f[7]),
-                    List.copyOf(why));
+                    List.copyOf(why), Long.parseLong(f[9]));
         } catch (RuntimeException e) {
             throw new IllegalArgumentException("Unreadable snapshot entry", e);
         }
