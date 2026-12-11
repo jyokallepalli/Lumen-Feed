@@ -24,10 +24,12 @@ import org.springframework.test.web.servlet.MockMvc;
 class PreferenceApiTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
+    @Autowired org.springframework.data.redis.core.StringRedisTemplate redis;
 
     @BeforeEach
     void emptyTables() {
         jdbc.sql("DELETE FROM users").update();
+        Api.clearCache(redis);
     }
 
     private UUID video(String ownerUsername, String title, int ageSeconds) {

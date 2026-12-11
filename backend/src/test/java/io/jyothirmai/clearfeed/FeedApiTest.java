@@ -22,10 +22,12 @@ import org.springframework.test.web.servlet.MockMvc;
 class FeedApiTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
+    @Autowired org.springframework.data.redis.core.StringRedisTemplate redis;
 
     @BeforeEach
     void emptyTables() {
         jdbc.sql("DELETE FROM users").update();
+        Api.clearCache(redis);
     }
 
     /**

@@ -21,6 +21,14 @@ final class Api {
         return field(body, "token");
     }
 
+    /** Forget every saved feed, so a test never sees another test's snapshot. */
+    static void clearCache(org.springframework.data.redis.core.StringRedisTemplate redis) {
+        java.util.Set<String> keys = redis.keys("lumen:*");
+        if (keys != null && !keys.isEmpty()) {
+            redis.delete(keys);
+        }
+    }
+
     static String bearer(String token) {
         return "Bearer " + token;
     }
