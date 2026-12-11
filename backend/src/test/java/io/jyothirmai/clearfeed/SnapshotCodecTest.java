@@ -24,6 +24,15 @@ class SnapshotCodecTest {
     }
 
     @Test
+    void theViewCountSurvivesToo() {
+        FeedItem base = item("watched", List.of());
+        FeedItem original = new FeedItem(base.id(), base.title(), base.ownerId(), base.ownerUsername(),
+                base.uploadedAt(), base.likeCount(), base.likedByMe(), base.followingOwner(), base.why(), 1234);
+        assertEquals(1234, SnapshotCodec.decode(SnapshotCodec.encode(original)).views());
+        assertEquals(0, SnapshotCodec.decode(SnapshotCodec.encode(base)).views());
+    }
+
+    @Test
     void anItemWithNoReasonsSurvivesToo() {
         FeedItem original = item("plain", List.of());
         assertEquals(original, SnapshotCodec.decode(SnapshotCodec.encode(original)));
