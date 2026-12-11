@@ -1,6 +1,6 @@
 # Lumen Feed
 
-A short-video app, in progress. Working today: accounts, upload, background processing, a feed with likes and follows, and a "For you" feed you can steer: every video says why it is there, four sliders change the ranking, and "Less like this" hides a video and lowers its creator.
+A short-video app, in progress. Working today: accounts, upload, background processing, a feed with likes and follows, and a "For you" feed you can steer: every video says why it is there, four sliders change the ranking, and "Less like this" hides a video and lowers its creator. The ranked feed is kept as a snapshot in Redis, so paging is stable and a busy feed is cheap.
 
 ## Run it
 
@@ -11,13 +11,13 @@ Install FFmpeg on Windows, then open a *new* terminal and check it:
     winget install Gyan.FFmpeg
     ffmpeg -version
 
-Start the database (once per session; the data is kept between runs):
+Start the database and Redis (once per session; the database keeps its data between runs, Redis is only a cache):
 
     docker compose up -d
 
-The database listens on port 5433 (not the usual 5432), so it cannot clash with a PostgreSQL installed on your computer.
+The database listens on port 5433 and Redis on 6380 (not the usual 5432 and 6379), so they cannot clash with ones installed on your computer.
 
-Terminal 1 (`mvn test` needs Docker running, because the tests start their own throwaway PostgreSQL):
+Terminal 1 (`mvn test` needs Docker running, because the tests start their own throwaway PostgreSQL and Redis):
 
     cd backend
     mvn test
@@ -41,7 +41,7 @@ Stop the database with `docker compose down` (add `-v` to also erase its data).
 | `POST /api/videos` | Upload (login needed). The uploader owns the video. |
 | `GET /api/videos/mine` | Your videos in every status (login needed). |
 | `GET /api/videos/{id}/stream`, `/thumbnail` | Play and poster. Public, because a `<video>` tag cannot send a token. |
-| `GET /api/feed?following=&after=&limit=` | "For you": ranked by your sliders, each video with a `why` list. `following=true`: newest first from people you follow (login needed). Open to visitors otherwise. |
+| `GET /api/feed?following=&after=&limit=` | "For you": ranked by your sliders, each video with a `why` list. The reply says `source`: `cache` or `database`. `after` is an opaque cursor: send back what `nextCursor` gave you. `following=true`: newest first from people you follow (login needed). Open to visitors otherwise. |
 | `GET` / `PUT /api/me/preferences` | Your four sliders, 0 to 100 each (login needed). |
 | `PUT` / `DELETE /api/videos/{id}/less` | "Less like this" and undo (login needed). |
 | `PUT` / `DELETE /api/videos/{id}/like` | Like or unlike (login needed). Repeating is safe. |
@@ -55,7 +55,10 @@ Stop the database with `docker compose down` (add `-v` to also erase its data).
    - Part 1: PostgreSQL, migrations, sign up and log in (done)
    - Part 2: videos in the database, feed with paging, likes, follows (done)
 4. Explainable, controllable feed: why, sliders, less like this (done; session limit comes later)
-5. Redis, Kafka, resumable uploads, load tests
+5. Redis, Kafka, load tests
+   - Part 1: Redis feed snapshots and a load test (done)
+   - Part 2: Kafka events and view counts
+   - Resumable uploads are postponed (not needed to finish this step)
 6. Own workflow engine
 7. Container runtime and AI titles and tags
 
@@ -74,8 +77,20 @@ Stop the database with `docker compose down` (add `-v` to also erase its data).
 - Likes and follows have composite primary keys, so a double like or follow is impossible even with two clicks at once. Repeating a request is safe.
 - "For you" scores each video as a sum of four signals between 0 and 1: new (halves every 24 hours), popular (likes, capped at 50), from someone you follow, from someone you do not follow. Your sliders multiply the signals; each "less like this" about a creator subtracts 0.5 (up to three times). The "Why am I seeing this?" list shows exactly those terms, so the explanation is the calculation, not a story told afterwards.
 - Ranking is a pure Java class (`FeedRanker`) with no database or clock inside, so every rule has a unit test. The database only supplies the newest 200 finished videos you have not hidden.
-- "For you" pages by position in the ranked list, so a new upload or a moved slider between two page loads can shift things a little. Step 5 stores a snapshot in Redis to fix that.
-- Tests run against a real PostgreSQL started by Testcontainers, not an in-memory stand-in.
+- Tests run against a real PostgreSQL and a real Redis started by Testcontainers, not in-memory stand-ins.
+- The ranked feed is saved as a snapshot per viewer: one Redis list holding the whole ranked order (about 200 entries), read a page at a time with LRANGE. Because every page comes from the same snapshot, a new upload or like cannot shift the pages while you scroll. A viewer's next first page reuses the snapshot for 30 seconds; liking, following, moving a slider or "less like this" makes the next feed rank fresh at once. Every key expires by itself (snapshots after 5 minutes).
+- Visitors who are not logged in share one snapshot, which is where the cache helps most.
+- Redis holds only copies. If it is down or a snapshot is unreadable, the feed is ranked from PostgreSQL as before; the cache is never the reason the feed fails. This is tested.
+- Snapshot entries are written in a small hand-made text format (`SnapshotCodec`) with round-trip tests. Like counts inside a snapshot can be up to 5 minutes old.
+
+## Load test
+Seed fake data (200 users, 3,000 videos, 40,000 likes), then measure the feed with and without the cache:
+
+    docker compose exec -T postgres psql -U lumen -d lumen < loadtest/seed.sql
+    node loadtest/feed-load.mjs 15 32
+
+Run it once with the cache on, then restart the backend with `mvn spring-boot:run "-Dspring-boot.run.arguments=--lumen.feed.cache-enabled=false"` and run it again. The script prints requests per second, latency percentiles and where pages came from. Remove the fake data with `docker compose exec -T postgres psql -U lumen -d lumen < loadtest/unseed.sql`.
+Results depend on your computer; record yours below.
 
 ## Limits
 Run it on your own machine only (it listens on 127.0.0.1).
@@ -85,4 +100,5 @@ The login token is kept in the browser's localStorage; a production app would us
 No limit on failed logins yet.
 Set `LUMEN_JWT_SECRET` (32+ characters) anywhere other than your laptop; the built-in default is public.
 Failed videos are not retried automatically yet.
+The "Following" tab is not cached.
 The ranking looks at the newest 200 videos only, and the weights are hand-picked, not learned.
