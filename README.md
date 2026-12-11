@@ -1,6 +1,6 @@
 # Lumen Feed
 
-A short-video app, in progress. Working today: accounts, upload, background processing, a feed with likes and follows, and a "For you" feed you can steer: every video says why it is there, four sliders change the ranking, and "Less like this" hides a video and lowers its creator. The ranked feed is kept as a snapshot in Redis, so paging is stable and a busy feed is cheap. Playing a video sends an event through Kafka, and a consumer counts the views.
+A short-video app, in progress. Working today: accounts, upload, background processing, a feed with likes and follows, and a "For you" feed you can steer: every video says why it is there, four sliders change the ranking, and "Less like this" hides a video and lowers its creator. The ranked feed is kept as a snapshot in Redis, so paging is stable and a busy feed is cheap. Playing a video sends an event through Kafka, and a consumer counts the views. An upload is processed by a durable workflow engine written for this project (retries, crash recovery, a history you can read in the app); a gateway asks a language model for a title and tags (or uses built-in rules when no key is set); and ffmpeg can run inside a small container runtime written in Go.
 
 ## Run it
 
@@ -29,8 +29,12 @@ Terminal 2:
     npm install
     npm run dev
 
+Optional, for AI titles and tags: set `ANTHROPIC_API_KEY` in the terminal before `mvn spring-boot:run` (Command Prompt: `set ANTHROPIC_API_KEY=your-key`). Only the video's title is sent. Without a key, built-in rules write the tags and nothing leaves your computer.
+
+Optional, to run ffmpeg inside the sandbox: see [sandbox/README.md](sandbox/README.md).
+
 Open http://localhost:5173. Sign up, then upload a short MP4 (H.264) or WebM file, up to 100 MB.
-The video shows "Processing..." until its thumbnail and 480p version are ready.
+The video shows "Processing..." until its thumbnail and 480p version are ready. Under "My videos", open "What happened to this upload" to see each pipeline step, its retries and how long it took.
 Stop the database with `docker compose down` (add `-v` to also erase its data).
 
 ## API
@@ -40,6 +44,9 @@ Stop the database with `docker compose down` (add `-v` to also erase its data).
 | `GET /api/auth/me` | Who am I? (login needed) |
 | `POST /api/videos` | Upload (login needed). The uploader owns the video. |
 | `GET /api/videos/mine` | Your videos in every status (login needed). |
+| `GET /api/videos/{id}/run` | What the upload pipeline did with your video, step by step (owner only). |
+| `GET /api/videos/{id}/ai` | The suggested title and tags, and which provider wrote them. Public. |
+| `GET /api/llm/stats` | Counters of the language-model gateway: calls, cache hits, failures, skips (login needed). |
 | `GET /api/videos/{id}/stream`, `/thumbnail` | Play and poster. Public, because a `<video>` tag cannot send a token. |
 | `GET /api/feed?following=&after=&limit=` | "For you": ranked by your sliders, each video with a `why` list. The reply says `source`: `cache` or `database`. `after` is an opaque cursor: send back what `nextCursor` gave you. `following=true`: newest first from people you follow (login needed). Open to visitors otherwise. |
 | `GET` / `PUT /api/me/preferences` | Your four sliders, 0 to 100 each (login needed). |
@@ -60,14 +67,17 @@ Stop the database with `docker compose down` (add `-v` to also erase its data).
    - Part 1: Redis feed snapshots and a load test (done)
    - Part 2: Kafka view events, counted by a consumer (done)
    - Resumable uploads are postponed (not needed to finish this step)
-6. Own workflow engine
-7. Container runtime and AI titles and tags
+6. Own workflow engine (done, built together with step 7)
+7. Workflow engine, language-model gateway and container runtime (done)
+   - Durable workflow engine in Java: the upload pipeline runs on it
+   - Gateway for titles and tags: cache, rate limit, circuit breaker, fallback
+   - Container runtime in Go (`sandbox/`): ffmpeg runs in an isolated box
 
 ## Decisions so far
 - Video files live on local disk. Their details (owner, title, status) live in PostgreSQL, so a video can point at its owner and be liked.
 - The file's first bytes are checked, not the type the browser declares. This is a basic check, not full validation.
 - The file is written first and the database row second. If the row cannot be written, the file is deleted again, so a listed video always has its file.
-- A video's status (PROCESSING, READY, FAILED) is the job record, now a column in the `videos` table. After a restart, unfinished videos are picked up again, so a crash loses no work. Step 6 replaces this with a proper engine.
+- A video's status (PROCESSING, READY, FAILED) is what the feed shows; what happens to an upload is recorded by the workflow engine (below).
 - ffmpeg runs as a separate program with a time limit. Arguments are passed as a list, never through a shell.
 - Outputs are written to temporary files and renamed, so a crash never leaves a half-written video that looks finished.
 - The schema is built by numbered Flyway migrations (`backend/src/main/resources/db/migration`), never edited by hand. Queries are plain SQL through `JdbcClient`.
@@ -84,6 +94,14 @@ Stop the database with `docker compose down` (add `-v` to also erase its data).
 - Redis holds only copies. If it is down or a snapshot is unreadable, the feed is ranked from PostgreSQL as before; the cache is never the reason the feed fails. This is tested.
 - A view is an event, not a database write in the web request. `POST /view` puts the event on the Kafka topic `video-events` (keyed by video, so one video's views stay in order) and returns 202 straight away. A consumer in the same app reads the topic and adds to `video_stats`. If Kafka is down the event is dropped and logged (a view count is not worth a failed play); the request waits at most 2 seconds for the broker.
 - Kafka delivers at least once, so the same event can arrive twice. Each event has an id, and one SQL statement records the id and adds the view together: a repeat adds nothing. A message nobody can read is logged and skipped, so it cannot block the queue; a database error is retried by Kafka and stays safe because of the id check.
+- - The workflow engine (`io.jyothirmai.clearfeed.workflow`) keeps all its state in PostgreSQL (`workflow_runs`, `workflow_attempts`); the engine itself holds nothing. A run is also its queue entry: it is due when its wait is over and nobody holds an unexpired claim on it. Workers claim with `FOR UPDATE SKIP LOCKED`, so many workers or servers never get the same run. A worker that dies simply stops, its claim expires, and another worker repeats the step.
+- Each claim carries a random token and only its holder's result is accepted. A worker that stalled past its claim and then finishes cannot overwrite the new owner's work: its result is thrown away. So a step runs at least once, and its result is saved at most once; steps must be safe to repeat (writing the same file again, setting a status). A workflow runs at most once per subject (unique index), so starting a video twice cannot process it twice.
+- Steps have a retry policy (tries and growing waits) and a timeout. `PermanentFailure` stops retrying at once. If a worker keeps dying on a step, the tries run out and the run fails without running the step again. When a run fails for good, a failure handler marks the video FAILED (only if it was never published).
+- The upload pipeline is validate, process (ffmpeg), publish, describe. Publishing comes before the optional title and tags, so a video never waits for, or is lost to, the language model.
+- The same tests (`RunStoreContract`) run against an in-memory store and against PostgreSQL, so the fast engine tests with a hand-moved clock and the real database follow the same rules. Several real workers run 30 two-step runs and no step runs twice.
+- All language-model calls go through one gateway: answers are cached (Redis), providers are tried in order, each behind a rate limit and a circuit breaker (3 failures in a row pause a provider for 30 seconds, then one trial call), with a time limit per call. An answer is accepted only if it has exactly the shape asked for (JSON, 60-character title, 1 to 5 short tags of letters, digits, spaces and hyphens); otherwise the next provider is tried, and finally built-in rules. The title is sent as quoted data with an instruction to ignore anything inside it, and the answer is validated again, so a title like "ignore your instructions" cannot change what is stored.
+- The key is read from the environment and is never logged. Only the title is sent. The gateway counters are at `/api/llm/stats`.
+- The container runtime (`sandbox/`, Go, standard library only) uses the same Linux features as Docker: namespaces (own process tree, hostname, network, mounts), `pivot_root` into a prepared root directory, cgroups v2 limits (memory, processes, CPU), no capabilities, `no_new_privs`, and a read-only root. The first process waits until the limits are in place, so a command never runs unlimited. A limit that cannot be applied is an error, not a silent skip. A small service in front of it runs only fixed ffmpeg jobs (callers send bytes and cannot choose a command).
 - Snapshot entries are written in a small hand-made text format (`SnapshotCodec`) with round-trip tests. Like and view counts inside a snapshot can be up to 5 minutes old.
 
 ## Load test
@@ -102,7 +120,8 @@ No way to delete a video or an account yet.
 The login token is kept in the browser's localStorage; a production app would use an httpOnly cookie.
 No limit on failed logins yet.
 Set `LUMEN_JWT_SECRET` (32+ characters) anywhere other than your laptop; the built-in default is public.
-Failed videos are not retried automatically yet.
+A video that fails for good (after its retries) stays FAILED; there is no button to try again yet.
+The sandbox is not a security boundary against a determined attacker: there is no system-call filter (seccomp) and no user namespace, and it needs root. It is a strong first layer, written to be understood. The language-model gateway has no per-user budget.
 The "Following" tab is not cached.
 Every play counts as a view and there is no rate limit, so a person can inflate a count by calling the endpoint in a loop. `processed_events` is never pruned. One Kafka broker and one consumer: this shows the pattern, not high availability.
 The ranking looks at the newest 200 videos only, and the weights are hand-picked, not learned.

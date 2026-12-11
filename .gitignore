@@ -5,4 +5,5 @@ dist/
 .idea/
 *.iml
 .env
+sandbox/bin/
 kafka-out.txt
