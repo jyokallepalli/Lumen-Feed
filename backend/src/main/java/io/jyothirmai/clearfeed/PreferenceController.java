@@ -23,10 +23,12 @@ public class PreferenceController {
 
     private final PreferenceRepository prefs;
     private final VideoCatalog videos;
+    private final FeedService feeds;
 
-    public PreferenceController(PreferenceRepository prefs, VideoCatalog videos) {
+    public PreferenceController(PreferenceRepository prefs, VideoCatalog videos, FeedService feeds) {
         this.prefs = prefs;
         this.videos = videos;
+        this.feeds = feeds;
     }
 
     @GetMapping("/api/me/preferences")
@@ -41,8 +43,10 @@ public class PreferenceController {
                 || body.discovery() == null) {
             throw new IllegalArgumentException("Send all four: recency, popularity, following, discovery");
         }
-        return prefs.save(userId, new FeedRanker.Prefs(
+        FeedRanker.Prefs saved = prefs.save(userId, new FeedRanker.Prefs(
                 body.recency(), body.popularity(), body.following(), body.discovery()));
+        feeds.refresh(userId); // the next feed is ranked with the new sliders
+        return saved;
     }
 
     @PutMapping("/api/videos/{id}/less")
@@ -53,12 +57,14 @@ public class PreferenceController {
             throw new IllegalArgumentException("That is your own video");
         }
         prefs.lessLikeThis(userId, videoId, video.ownerId());
+        feeds.refresh(userId);
         return new Hidden(true);
     }
 
     @DeleteMapping("/api/videos/{id}/less")
     public Hidden undoLess(@PathVariable("id") UUID videoId, @RequestAttribute(AuthInterceptor.USER_ID) UUID userId) {
         prefs.undoLessLikeThis(userId, videoId);
+        feeds.refresh(userId);
         return new Hidden(false);
     }
 

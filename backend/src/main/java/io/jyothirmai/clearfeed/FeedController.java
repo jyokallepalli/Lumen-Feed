@@ -1,6 +1,5 @@
 package io.jyothirmai.clearfeed;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -19,15 +18,12 @@ public class FeedController {
     private static final int DEFAULT_LIMIT = 10;
     private static final int MAX_LIMIT = 50;
 
-    /** nextCursor is null on the last page; send it back as "after" to get the next one. */
-    public record FeedPage(List<FeedItem> items, String nextCursor) { }
-
     private final FeedRepository feed;
-    private final PreferenceRepository preferences;
+    private final FeedService feeds;
 
-    public FeedController(FeedRepository feed, PreferenceRepository preferences) {
+    public FeedController(FeedRepository feed, FeedService feeds) {
         this.feed = feed;
-        this.preferences = preferences;
+        this.feeds = feeds;
     }
 
     /**
@@ -47,35 +43,14 @@ public class FeedController {
             }
             return newestFirst(viewer, after == null ? null : UUID.fromString(after), size);
         }
-        return ranked(viewer, after == null ? 0 : parseOffset(after), size);
+        return feeds.page(viewer, after, size);
     }
 
     private FeedPage newestFirst(UUID viewer, UUID after, int size) {
         List<FeedItem> items = feed.page(viewer, true, after, size + 1); // one extra tells us if more exist
         List<Reason> why = List.of(new Reason("newest", "Newest first from people you follow", 0));
         List<FeedItem> kept = items.stream().limit(size).map(i -> i.withWhy(why)).toList();
-        return new FeedPage(kept, items.size() > size ? kept.get(size - 1).id().toString() : null);
-    }
-
-    /**
-     * The ranked list is rebuilt on each request and the cursor is a position in it, so a new
-     * upload or a changed slider between two page loads can shift things a little. Fine for a
-     * feed; step 5 stores a snapshot in Redis to make paging stable.
-     */
-    private FeedPage ranked(UUID viewer, int offset, int size) {
-        FeedRanker.Prefs prefs = viewer == null ? FeedRanker.Prefs.DEFAULT : preferences.get(viewer);
-        List<FeedItem> all = FeedRanker.rank(feed.candidates(viewer), prefs, viewer, Instant.now());
-        int end = Math.min(all.size(), offset + size);
-        List<FeedItem> items = offset >= all.size() ? List.of() : all.subList(offset, end);
-        return new FeedPage(items, end < all.size() ? String.valueOf(end) : null);
-    }
-
-    private static int parseOffset(String cursor) {
-        int offset = Integer.parseInt(cursor); // not a number: NumberFormatException, which becomes a 400
-        if (offset < 0) {
-            throw new IllegalArgumentException("Bad cursor");
-        }
-        return offset;
+        return new FeedPage(kept, items.size() > size ? kept.get(size - 1).id().toString() : null, "database");
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

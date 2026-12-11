@@ -18,24 +18,30 @@ import org.springframework.web.server.ResponseStatusException;
 public class SocialController {
     private final SocialRepository social;
     private final VideoCatalog videos;
+    private final FeedService feeds;
 
-    public SocialController(SocialRepository social, VideoCatalog videos) {
+    public SocialController(SocialRepository social, VideoCatalog videos, FeedService feeds) {
         this.social = social;
         this.videos = videos;
+        this.feeds = feeds;
     }
 
     @PutMapping("/api/videos/{id}/like")
     public SocialRepository.LikeState like(@PathVariable("id") UUID videoId,
                                            @RequestAttribute(AuthInterceptor.USER_ID) UUID userId) {
         requireVideo(videoId);
-        return social.like(userId, videoId);
+        SocialRepository.LikeState state = social.like(userId, videoId);
+        feeds.refresh(userId); // the saved feed still shows the old heart
+        return state;
     }
 
     @DeleteMapping("/api/videos/{id}/like")
     public SocialRepository.LikeState unlike(@PathVariable("id") UUID videoId,
                                              @RequestAttribute(AuthInterceptor.USER_ID) UUID userId) {
         requireVideo(videoId);
-        return social.unlike(userId, videoId);
+        SocialRepository.LikeState state = social.unlike(userId, videoId);
+        feeds.refresh(userId);
+        return state;
     }
 
     @PutMapping("/api/users/{username}/follow")
@@ -46,6 +52,7 @@ public class SocialController {
             throw new IllegalArgumentException("You cannot follow yourself");
         }
         social.follow(userId, target.id());
+        feeds.refresh(userId);
         return requireUser(username, userId);
     }
 
@@ -54,6 +61,7 @@ public class SocialController {
                                               @RequestAttribute(AuthInterceptor.USER_ID) UUID userId) {
         SocialRepository.Profile target = requireUser(username, userId);
         social.unfollow(userId, target.id());
+        feeds.refresh(userId);
         return requireUser(username, userId);
     }
 
