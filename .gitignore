@@ -5,3 +5,4 @@ dist/
 .idea/
 *.iml
 .env
+kafka-out.txt
