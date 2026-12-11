@@ -1,0 +1,20 @@
+# Local services for development. Start with:  docker compose up -d
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: lumen
+      POSTGRES_USER: lumen
+      POSTGRES_PASSWORD: lumen   # development only; never reuse outside your laptop
+    ports:
+      - "127.0.0.1:5433:5432"    # 5433 on your computer, so it cannot clash with a PostgreSQL installed there
+    volumes:
+      - lumen-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lumen -d lumen"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  lumen-pg:
