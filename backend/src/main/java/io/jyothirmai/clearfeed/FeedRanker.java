@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -34,8 +35,24 @@ public final class FeedRanker {
         }
     }
 
-    /** A video plus how many times this viewer said "less like this" about its creator. */
-    public record Candidate(FeedItem item, int lessFromOwner) { }
+    /**
+     * A video plus how many times this viewer said "less like this" about its creator, and the
+     * video's topics (its tags).
+     */
+    public record Candidate(FeedItem item, int lessFromOwner, List<String> tags) {
+        public Candidate {
+            tags = List.copyOf(tags);
+        }
+
+        /** A video with no known topics. */
+        public Candidate(FeedItem item, int lessFromOwner) {
+            this(item, lessFromOwner, List.of());
+        }
+    }
+
+    /** Each topic the viewer asked for (or against) moves a video by this much, up to twice either way. */
+    static final double TOPIC_STEP = 0.4;
+    static final int MAX_TOPICS_COUNTED = 2;
 
     /** A video loses this much of a score (out of 1 per signal) for each "less like this", up to 3. */
     static final double PENALTY_PER_FEEDBACK = 0.5;
@@ -49,19 +66,28 @@ public final class FeedRanker {
 
     private record Scored(FeedItem item, double score) { }
 
-    /** Best first. Equal scores fall back to newest first, then id, so the order is always the same. */
+    /** Best first, with no topic preferences. */
     public static List<FeedItem> rank(List<Candidate> pool, Prefs prefs, UUID viewer, Instant now) {
+        return rank(pool, prefs, Map.of(), viewer, now);
+    }
+
+    /**
+     * Best first. Equal scores fall back to newest first, then id, so the order is always the same.
+     * "topics" maps a topic to 1 (more of this) or -1 (less of this).
+     */
+    public static List<FeedItem> rank(List<Candidate> pool, Prefs prefs, Map<String, Integer> topics,
+                                      UUID viewer, Instant now) {
         Comparator<Scored> order = Comparator.comparingDouble(Scored::score).reversed()
                 .thenComparing((Scored s) -> s.item().uploadedAt(), Comparator.reverseOrder())
                 .thenComparing((Scored s) -> s.item().id(), Comparator.reverseOrder());
         return pool.stream()
-                .map(c -> score(c, prefs, viewer, now))
+                .map(c -> score(c, prefs, topics, viewer, now))
                 .sorted(order)
                 .map(Scored::item)
                 .toList();
     }
 
-    private static Scored score(Candidate c, Prefs prefs, UUID viewer, Instant now) {
+    private static Scored score(Candidate c, Prefs prefs, Map<String, Integer> topics, UUID viewer, Instant now) {
         FeedItem item = c.item();
         boolean own = item.ownerId().equals(viewer);
         Duration age = Duration.between(item.uploadedAt(), now);
@@ -78,7 +104,14 @@ public final class FeedRanker {
         double wFollowed = prefs.following() / 100.0 * followed;
         double wDiscovered = prefs.discovery() / 100.0 * discovered;
 
+        List<String> more = c.tags().stream().filter(t -> topics.getOrDefault(t, 0) > 0).toList();
+        List<String> fewer = c.tags().stream().filter(t -> topics.getOrDefault(t, 0) < 0).toList();
+        double wMore = TOPIC_STEP * Math.min(more.size(), MAX_TOPICS_COUNTED);
+        double wFewer = -TOPIC_STEP * Math.min(fewer.size(), MAX_TOPICS_COUNTED);
+
         List<Reason> why = new ArrayList<>();
+        add(why, "topic_more", "You asked for more: " + String.join(", ", more), wMore);
+        add(why, "topic_less", "You asked for less: " + String.join(", ", fewer), wFewer);
         add(why, "recency", "Posted " + ago(age), wFresh);
         add(why, "popularity", item.likeCount() + (item.likeCount() == 1 ? " person likes" : " people like") + " it", wPopular);
         add(why, "following", "You follow @" + item.ownerUsername(), wFollowed);
@@ -88,7 +121,7 @@ public final class FeedRanker {
         if (why.isEmpty()) {
             why.add(new Reason("none", "Nothing in your settings favors this video; it is here to fill the feed", 0));
         }
-        double total = wFresh + wPopular + wFollowed + wDiscovered + penalty;
+        double total = wFresh + wPopular + wFollowed + wDiscovered + penalty + wMore + wFewer;
         return new Scored(item.withWhy(List.copyOf(why)), total);
     }
 

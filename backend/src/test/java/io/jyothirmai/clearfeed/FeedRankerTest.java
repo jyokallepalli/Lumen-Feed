@@ -22,6 +22,12 @@ class FeedRankerTest {
         return new FeedRanker.Candidate(item, lessFromOwner);
     }
 
+    private static FeedRanker.Candidate tagged(String title, Duration age, String... tags) {
+        FeedItem item = new FeedItem(UUID.nameUUIDFromBytes(title.getBytes()), title,
+                UUID.nameUUIDFromBytes("owner".getBytes()), "owner", NOW.minus(age), 0, false, false, List.of());
+        return new FeedRanker.Candidate(item, 0, List.of(tags));
+    }
+
     private static List<String> titles(List<FeedItem> ranked) {
         return ranked.stream().map(FeedItem::title).toList();
     }
@@ -138,5 +144,48 @@ class FeedRankerTest {
         assertEquals("47 hours ago", FeedRanker.ago(Duration.ofHours(47)));
         assertEquals("3 days ago", FeedRanker.ago(Duration.ofHours(75)));
         assertTrue(FeedRanker.ago(Duration.ofSeconds(-5)).equals("just now"));
+    }
+
+    @Test
+    void topicsYouAskedForMoveAVideoUpAndSayWhy() {
+        var prefs = new FeedRanker.Prefs(50, 0, 0, 0);
+        var pool = List.of(tagged("old baking", Duration.ofDays(3), "baking", "bread"),
+                tagged("new plain", Duration.ofMinutes(5)));
+        assertEquals(List.of("new plain", "old baking"),
+                titles(FeedRanker.rank(pool, prefs, java.util.Map.of(), VIEWER, NOW)));
+        var ranked = FeedRanker.rank(pool, prefs, java.util.Map.of("baking", 1, "bread", 1), VIEWER, NOW);
+        assertEquals(List.of("old baking", "new plain"), titles(ranked));
+        Reason top = ranked.get(0).why().get(0);
+        assertEquals("topic_more", top.factor());
+        assertEquals("You asked for more: baking, bread", top.text());
+        assertEquals(80, top.points());
+    }
+
+    @Test
+    void topicsYouAskedLessOfPushAVideoDown() {
+        var prefs = new FeedRanker.Prefs(50, 0, 0, 0);
+        var pool = List.of(tagged("new trees", Duration.ofMinutes(5), "trees"),
+                tagged("older plain", Duration.ofHours(10)));
+        var ranked = FeedRanker.rank(pool, prefs, java.util.Map.of("trees", -1), VIEWER, NOW);
+        assertEquals(List.of("older plain", "new trees"), titles(ranked));
+        Reason last = ranked.get(1).why().get(ranked.get(1).why().size() - 1);
+        assertEquals("topic_less", last.factor());
+        assertEquals(-40, last.points());
+    }
+
+    @Test
+    void onlyTwoTopicsCountEitherWay() {
+        var prefs = new FeedRanker.Prefs(0, 0, 0, 0);
+        var ranked = FeedRanker.rank(List.of(tagged("many", Duration.ofHours(1), "a", "b", "c", "d")), prefs,
+                java.util.Map.of("a", 1, "b", 1, "c", 1, "d", 1), VIEWER, NOW);
+        assertEquals(80, ranked.get(0).why().get(0).points());
+    }
+
+    @Test
+    void topicsThatAreNotChosenChangeNothing() {
+        var prefs = new FeedRanker.Prefs(100, 0, 0, 0);
+        var pool = List.of(tagged("tagged", Duration.ofMinutes(5), "baking"));
+        var ranked = FeedRanker.rank(pool, prefs, java.util.Map.of("trees", 1), VIEWER, NOW);
+        assertTrue(ranked.get(0).why().stream().noneMatch(r -> r.factor().startsWith("topic")));
     }
 }

@@ -148,15 +148,25 @@ public class ClearFeedApplication {
     }
 
     @Bean
+    TopicRepository topicRepository(JdbcClient jdbc) {
+        return new TopicRepository(jdbc);
+    }
+
+    @Bean
+    CommentRepository commentRepository(JdbcClient jdbc) {
+        return new CommentRepository(jdbc);
+    }
+
+    @Bean
     FeedCache feedCache(@Value("${lumen.feed.cache-enabled}") boolean enabled, StringRedisTemplate redis,
                         @Value("${lumen.feed.snapshot-ttl-seconds}") long snapshotTtlSeconds) {
         return enabled ? new RedisFeedCache(redis, Duration.ofSeconds(snapshotTtlSeconds)) : new NoopFeedCache();
     }
 
     @Bean
-    FeedService feedService(FeedRepository feed, PreferenceRepository preferences, FeedCache cache,
-                            @Value("${lumen.feed.reuse-seconds}") long reuseSeconds) {
-        return new FeedService(feed::candidates, preferences::get, cache,
+    FeedService feedService(FeedRepository feed, PreferenceRepository preferences, TopicRepository topics,
+                            FeedCache cache, @Value("${lumen.feed.reuse-seconds}") long reuseSeconds) {
+        return new FeedService(feed::candidates, preferences::get, topics::weights, cache,
                 Duration.ofSeconds(reuseSeconds), Clock.systemUTC());
     }
 

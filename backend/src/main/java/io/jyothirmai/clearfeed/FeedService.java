@@ -3,6 +3,7 @@ package io.jyothirmai.clearfeed;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
@@ -21,15 +22,25 @@ public class FeedService {
 
     private final Function<UUID, List<FeedRanker.Candidate>> candidates;
     private final Function<UUID, FeedRanker.Prefs> prefs;
+    private final Function<UUID, Map<String, Integer>> topics;
     private final FeedCache cache;
     private final Duration reuseFor;
     private final Clock clock;
 
+    /** A feed without topic preferences. */
     public FeedService(Function<UUID, List<FeedRanker.Candidate>> candidates,
                        Function<UUID, FeedRanker.Prefs> prefs,
                        FeedCache cache, Duration reuseFor, Clock clock) {
+        this(candidates, prefs, viewer -> Map.of(), cache, reuseFor, clock);
+    }
+
+    public FeedService(Function<UUID, List<FeedRanker.Candidate>> candidates,
+                       Function<UUID, FeedRanker.Prefs> prefs,
+                       Function<UUID, Map<String, Integer>> topics,
+                       FeedCache cache, Duration reuseFor, Clock clock) {
         this.candidates = candidates;
         this.prefs = prefs;
+        this.topics = topics;
         this.cache = cache;
         this.reuseFor = reuseFor;
         this.clock = clock;
@@ -99,7 +110,8 @@ public class FeedService {
 
     private FeedPage rankFresh(UUID viewer, String key, int offset, int size) {
         FeedRanker.Prefs p = viewer == null ? FeedRanker.Prefs.DEFAULT : prefs.apply(viewer);
-        List<FeedItem> all = FeedRanker.rank(candidates.apply(viewer), p, viewer, clock.instant());
+        Map<String, Integer> topicWeights = viewer == null ? Map.of() : topics.apply(viewer);
+        List<FeedItem> all = FeedRanker.rank(candidates.apply(viewer), p, topicWeights, viewer, clock.instant());
 
         String snapshotId = all.isEmpty() ? null : UUID.randomUUID().toString();
         if (snapshotId != null) {

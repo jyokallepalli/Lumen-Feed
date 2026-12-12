@@ -24,11 +24,16 @@ public class WebConfig implements WebMvcConfigurer {
                 "/api/videos/*/run",
                 "/api/llm/stats",
                 "/api/me/preferences",
+                "/api/me/topics",
+                "/api/me/topics/*",
+                "/api/comments/*",
                 "/api/users/*/follow");
         // Works for visitors too, but knows who you are when you are logged in.
         registry.addInterceptor(new AuthInterceptor(tokens, false)).addPathPatterns(
                 "/api/feed",
                 "/api/videos/*/view",
+                "/api/videos/*/comments",
+                "/api/search",
                 "/api/users/*");
     }
 }

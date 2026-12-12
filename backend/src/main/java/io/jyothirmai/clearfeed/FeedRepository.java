@@ -1,6 +1,7 @@
 package io.jyothirmai.clearfeed;
 
 import java.time.OffsetDateTime;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.RowMapper;
@@ -81,10 +82,12 @@ public class FeedRepository {
                                        WHERE f.follower_id = :viewer AND f.followee_id = v.owner_id) AS following_owner,
                                (SELECT count(*) FROM feed_feedback ff
                                 WHERE ff.user_id = :viewer AND ff.owner_id = v.owner_id) AS less_from_owner,
-                               COALESCE(vs.views, 0) AS views
+                               COALESCE(vs.views, 0) AS views,
+                               COALESCE(ai.tags, '') AS tags
                         FROM videos v
                         JOIN users u ON u.id = v.owner_id
                         LEFT JOIN video_stats vs ON vs.video_id = v.id
+                        LEFT JOIN video_ai ai ON ai.video_id = v.id
                         WHERE v.status = 'READY'
                           AND NOT EXISTS (SELECT 1 FROM feed_feedback ff
                                           WHERE ff.user_id = :viewer AND ff.video_id = v.id)
@@ -93,7 +96,50 @@ public class FeedRepository {
                         """)
                 .param("viewer", viewer == null ? NOBODY : viewer)
                 .param("pool", POOL_SIZE)
-                .query((rs, row) -> new FeedRanker.Candidate(MAPPER.mapRow(rs, row), rs.getInt("less_from_owner")))
+                .query((rs, row) -> new FeedRanker.Candidate(MAPPER.mapRow(rs, row), rs.getInt("less_from_owner"),
+                        splitTags(rs.getString("tags"))))
+                .list();
+    }
+
+    private static List<String> splitTags(String tags) {
+        return tags.isEmpty() ? List.of() : Arrays.asList(tags.split(","));
+    }
+
+    /** Longest search text accepted. */
+    static final int MAX_QUERY = 50;
+
+    /**
+     * READY videos whose title or tags contain the text, newest first. The text is matched literally:
+     * the characters % and _ (which LIKE treats as wildcards) are escaped.
+     */
+    public List<FeedItem> search(UUID viewer, String text, int limit) {
+        String query = text == null ? "" : text.trim();
+        if (query.isEmpty() || query.length() > MAX_QUERY) {
+            throw new IllegalArgumentException("Search text must be 1 to " + MAX_QUERY + " characters");
+        }
+        String pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+        return jdbc.sql("""
+                        SELECT v.id, v.title, v.owner_id, u.username AS owner_username, v.uploaded_at,
+                               (SELECT count(*) FROM likes l WHERE l.video_id = v.id) AS like_count,
+                               EXISTS (SELECT 1 FROM likes l
+                                       WHERE l.video_id = v.id AND l.user_id = :viewer) AS liked_by_me,
+                               EXISTS (SELECT 1 FROM follows f
+                                       WHERE f.follower_id = :viewer AND f.followee_id = v.owner_id) AS following_owner,
+                               COALESCE(vs.views, 0) AS views
+                        FROM videos v
+                        JOIN users u ON u.id = v.owner_id
+                        LEFT JOIN video_stats vs ON vs.video_id = v.id
+                        WHERE v.status = 'READY'
+                          AND (v.title ILIKE :pattern ESCAPE '\\'
+                               OR EXISTS (SELECT 1 FROM video_ai a
+                                          WHERE a.video_id = v.id AND a.tags ILIKE :pattern ESCAPE '\\'))
+                        ORDER BY v.uploaded_at DESC, v.id DESC
+                        LIMIT :limit
+                        """)
+                .param("viewer", viewer == null ? NOBODY : viewer)
+                .param("pattern", pattern)
+                .param("limit", limit)
+                .query(MAPPER)
                 .list();
     }
 }
