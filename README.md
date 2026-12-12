@@ -1,5 +1,7 @@
 # Lumen Feed
 
+[![CI](https://github.com/jyokallepalli/Lumen-Feed/actions/workflows/ci.yml/badge.svg)](https://github.com/jyokallepalli/Lumen-Feed/actions/workflows/ci.yml)
+
 A short-video app, in progress. Working today: accounts, upload, background processing, a feed with likes and follows, and a "For you" feed you can steer: every video says why it is there, four sliders change the ranking, and "Less like this" hides a video and lowers its creator. The ranked feed is kept as a snapshot in Redis, so paging is stable and a busy feed is cheap. Playing a video sends an event through Kafka, and a consumer counts the views. An upload is processed by a durable workflow engine written for this project (retries, crash recovery, a history you can read in the app); a gateway asks a language model for a title and tags (or uses built-in rules when no key is set); and ffmpeg can run inside a small container runtime written in Go.
 
 ## Run it
@@ -55,6 +57,12 @@ Stop the database with `docker compose down` (add `-v` to also erase its data).
 | `PUT` / `DELETE /api/users/{name}/follow` | Follow or unfollow (login needed). |
 | `POST /api/videos/{id}/view` | "I started playing this." Answers 202 at once; Kafka and a consumer do the counting. Open to visitors. |
 | `GET /api/users/{name}` | Public profile with follower counts. |
+| `GET /api/search?q=` | Videos whose title or topic contains the text (1 to 50 characters, matched literally). Open to visitors. |
+| `GET /api/topics` | The topics used by the most finished videos. |
+| `GET /api/me/topics`, `PUT` / `DELETE /api/me/topics/{topic}` | Your "more of this" (`{"weight":1}`) and "less of this" (`-1`) topics (login needed). |
+| `GET /api/videos/{id}/comments`, `POST` | Read comments (open); write one of 1 to 300 characters (login needed). |
+| `DELETE /api/comments/{id}` | Delete your own comment. |
+| `GET /api/health`, `GET /api/metrics` | Database check, and totals: accounts, videos, views, comments, pipeline runs by status, gateway counters. |
 
 ## Roadmap
 1. Upload and play (done)
@@ -72,6 +80,12 @@ Stop the database with `docker compose down` (add `-v` to also erase its data).
    - Durable workflow engine in Java: the upload pipeline runs on it
    - Gateway for titles and tags: cache, rate limit, circuit breaker, fallback
    - Container runtime in Go (`sandbox/`): ffmpeg runs in an isolated box
+8. Topics, comments, search, a reel view and a status page (done)
+   - Topics (video tags) you can ask for more or less of, as a fifth part of the ranking, with the reason shown
+   - "Your feed changed": after you move a slider or choose a topic, the app says which videos moved, entered or left your top 10
+   - Comments, search, and a full-screen reel with the sliders floating on top
+   - GitHub Actions runs the backend tests, the frontend build and the sandbox checks on every push
+   - Not built: video files still live on local disk (an S3-style store behind an interface is the next scaling step)
 
 ## Decisions so far
 - Video files live on local disk. Their details (owner, title, status) live in PostgreSQL, so a video can point at its owner and be liked.
@@ -86,7 +100,7 @@ Stop the database with `docker compose down` (add `-v` to also erase its data).
 - A wrong password and an unknown username give the same answer, with the same work done, so the API does not reveal which usernames exist.
 - The feed uses keyset paging: each page continues just below the last video you saw, so it stays fast and never skips or repeats a video when new ones arrive (OFFSET paging does both).
 - Likes and follows have composite primary keys, so a double like or follow is impossible even with two clicks at once. Repeating a request is safe.
-- "For you" scores each video as a sum of four signals between 0 and 1: new (halves every 24 hours), popular (likes, capped at 50), from someone you follow, from someone you do not follow. Your sliders multiply the signals; each "less like this" about a creator subtracts 0.5 (up to three times). The "Why am I seeing this?" list shows exactly those terms, so the explanation is the calculation, not a story told afterwards.
+- "For you" scores each video as a sum of four signals between 0 and 1: new (halves every 24 hours), popular (likes on a log scale, full score at 50 likes), from someone you follow, from someone you do not follow. Your sliders multiply the signals; each "less like this" about a creator subtracts 0.5 (up to three times). The "Why am I seeing this?" list shows exactly those terms, so the explanation is the calculation, not a story told afterwards. Topics you ask for (a video's tags) add 0.4 each, and topics you ask less of subtract 0.4 each, counting at most two either way.
 - Ranking is a pure Java class (`FeedRanker`) with no database or clock inside, so every rule has a unit test. The database only supplies the newest 200 finished videos you have not hidden.
 - Tests run against a real PostgreSQL and a real Redis started by Testcontainers, not in-memory stand-ins.
 - The ranked feed is saved as a snapshot per viewer: one Redis list holding the whole ranked order (about 200 entries), read a page at a time with LRANGE. Because every page comes from the same snapshot, a new upload or like cannot shift the pages while you scroll. A viewer's next first page reuses the snapshot for 30 seconds; liking, following, moving a slider or "less like this" makes the next feed rank fresh at once. Every key expires by itself (snapshots after 5 minutes).
@@ -103,6 +117,11 @@ Stop the database with `docker compose down` (add `-v` to also erase its data).
 - The key is read from the environment and is never logged. Only the title is sent. The gateway counters are at `/api/llm/stats`.
 - The container runtime (`sandbox/`, Go, standard library only) uses the same Linux features as Docker: namespaces (own process tree, hostname, network, mounts), `pivot_root` into a prepared root directory, cgroups v2 limits (memory, processes, CPU), no capabilities, `no_new_privs`, and a read-only root. The first process waits until the limits are in place, so a command never runs unlimited. A limit that cannot be applied is an error, not a silent skip. A small service in front of it runs only fixed ffmpeg jobs (callers send bytes and cannot choose a command).
 - Snapshot entries are written in a small hand-made text format (`SnapshotCodec`) with round-trip tests. Like and view counts inside a snapshot can be up to 5 minutes old.
+
+- Topics are the tags the describe step already writes, so there is no new model: a topic you choose is just a term in the same sum, and it shows up in "Why am I seeing this?" like the rest.
+- Search matches the title or a tag with `ILIKE`. The characters `%` and `_` (wildcards in `LIKE`) and `\` are escaped, so what you type is matched literally. It is a simple scan, fine for thousands of videos; a larger catalogue would use a search index.
+- A comment is 1 to 300 characters; line breaks and other control characters become spaces. Only the author can delete it, and someone else's comment looks the same as one that does not exist.
+- "What changed" is worked out in the browser by comparing the order before and after, so no extra server work is needed. In the reel, the video on screen stays first and the rest re-rank after it.
 
 ## Load test
 Seed fake data (200 users, 3,000 videos, 40,000 likes), then measure the feed with and without the cache:
@@ -121,6 +140,7 @@ The login token is kept in the browser's localStorage; a production app would us
 No limit on failed logins yet.
 Set `LUMEN_JWT_SECRET` (32+ characters) anywhere other than your laptop; the built-in default is public.
 A video that fails for good (after its retries) stays FAILED; there is no button to try again yet.
+Video files are on local disk, so more than one server needs shared storage first. Comments have no replies, reports or moderation. Search has no ranking beyond newest first.
 The sandbox is not a security boundary against a determined attacker: there is no system-call filter (seccomp) and no user namespace, and it needs root. It is a strong first layer, written to be understood. The language-model gateway has no per-user budget.
 The "Following" tab is not cached.
 Every play counts as a view and there is no rate limit, so a person can inflate a count by calling the endpoint in a loop. `processed_events` is never pruned. One Kafka broker and one consumer: this shows the pattern, not high availability.
