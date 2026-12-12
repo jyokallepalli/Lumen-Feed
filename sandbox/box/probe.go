@@ -127,11 +127,21 @@ func probe(args []string) int {
 	case "cat":
 		_, _ = io.Copy(os.Stdout, os.Stdin)
 	case "spin":
-		deadline := time.Now().Add(time.Duration(func() float64 { f, _ := strconv.ParseFloat(arg(1, "1"), 64); return f }() * float64(time.Second)))
-		for time.Now().Before(deadline) {
+		// Burn a fixed amount of CPU time (not wall time), so a CPU quota makes it take longer.
+		want := time.Duration(func() float64 { f, _ := strconv.ParseFloat(arg(1, "1"), 64); return f }() * float64(time.Second))
+		for cpuTime() < want {
 		}
 	default:
 		return 2
 	}
 	return 0
+}
+
+// cpuTime is how much CPU time this process has used so far.
+func cpuTime() time.Duration {
+	var ru syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &ru); err != nil {
+		return time.Hour
+	}
+	return time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
 }
