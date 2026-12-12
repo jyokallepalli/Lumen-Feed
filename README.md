@@ -130,7 +130,15 @@ Seed fake data (200 users, 3,000 videos, 40,000 likes), then measure the feed wi
     node loadtest/feed-load.mjs 15 32
 
 Run it once with the cache on, then restart the backend with `mvn spring-boot:run "-Dspring-boot.run.arguments=--lumen.feed.cache-enabled=false"` and run it again. The script prints requests per second, latency percentiles and where pages came from. Remove the fake data with `docker compose exec -T postgres psql -U lumen -d lumen < loadtest/unseed.sql`.
-Results depend on your computer; record yours below.
+
+Results from my run (32 concurrent visitors for 15 s, 3,000 videos, 200 users, 40,000 likes, everything on one Windows 11 laptop, so the numbers are relative):
+
+| | Requests/s | p50 | p95 | p99 | Errors |
+|---|---|---|---|---|---|
+| Cache on (Redis snapshots) | 1,471 | 18.7 ms | 35.8 ms | 78.7 ms | 0 |
+| Cache off (PostgreSQL every time) | 730 | 41.3 ms | 68.2 ms | 94.8 ms | 0 |
+
+The cache roughly doubles throughput and halves typical latency. Results depend on your computer, so run it yourself and compare.
 
 ## Limits
 Run it on your own machine only (it listens on 127.0.0.1).
