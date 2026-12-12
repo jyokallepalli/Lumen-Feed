@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { login, register, saveToken, type PublicUser, type Session } from './auth'
+import { Avatar } from './ui'
 
 type Props = { user: PublicUser | null; onUser: (user: PublicUser | null) => void }
 
@@ -31,12 +32,15 @@ export default function AuthPanel({ user, onUser }: Props) {
 
   if (user) {
     return (
-      <div className="auth signed-in">
-        <span>
-          Signed in as <strong>{user.username}</strong>
-        </span>
+      <div className="card account">
+        <Avatar name={user.username} size={44} />
+        <div className="who">
+          <strong>{user.username}</strong>
+          <span>Signed in</span>
+        </div>
         <button
           type="button"
+          className="pill quiet"
           onClick={() => {
             saveToken(null)
             onUser(null)
@@ -49,7 +53,9 @@ export default function AuthPanel({ user, onUser }: Props) {
   }
 
   return (
-    <form className="auth" onSubmit={logIn}>
+    <form className="card auth" onSubmit={logIn}>
+      <h2>Welcome to Lumen</h2>
+      <p>Log in to like, follow and shape your feed.</p>
       <input
         value={username}
         onChange={(e) => setUsername(e.target.value)}
@@ -67,12 +73,12 @@ export default function AuthPanel({ user, onUser }: Props) {
         autoComplete="current-password"
         required
       />
-      <div className="auth-buttons">
-        <button disabled={busy}>Log in</button>
-        <button type="button" disabled={busy} onClick={() => run(register)}>
-          Sign up
-        </button>
-      </div>
+      <button className="primary" disabled={busy}>
+        Log in
+      </button>
+      <button type="button" className="secondary" disabled={busy} onClick={() => run(register)}>
+        Create account
+      </button>
       {error && <p role="alert">{error}</p>}
     </form>
   )

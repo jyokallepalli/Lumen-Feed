@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { fetchDescription, fetchRun, type Description, type MyVideo, type RunView } from './api'
+import { timeAgo } from './ui'
 
 const LABELS: Record<string, string> = {
   validate: 'Check the upload',
@@ -57,19 +58,30 @@ export default function MyVideoCard({ video }: { video: MyVideo }) {
   }, [open, video.id])
 
   return (
-    <article>
-      {video.status === 'READY' && (
-        <video
-          src={`/api/videos/${video.id}/stream`}
-          poster={`/api/videos/${video.id}/thumbnail`}
-          controls
-          preload="metadata"
-          playsInline
-        />
-      )}
-      {video.status === 'PROCESSING' && <div className="placeholder">Processing…</div>}
-      {video.status === 'FAILED' && <div className="placeholder failed">Processing failed. Try a different file.</div>}
-      <h2>{video.title}</h2>
+    <article className="post">
+      <div className="post-head">
+        <div className="who">
+          <strong>{video.title}</strong>
+          <span>{timeAgo(video.uploadedAt)}</span>
+        </div>
+        <span className={`badge ${video.status.toLowerCase()}`}>
+          {video.status === 'READY' ? 'Live' : video.status === 'PROCESSING' ? 'Processing' : 'Failed'}
+        </span>
+      </div>
+      <div className="media">
+        {video.status === 'READY' && (
+          <video
+            src={`/api/videos/${video.id}/stream`}
+            poster={`/api/videos/${video.id}/thumbnail`}
+            controls
+            preload="metadata"
+            playsInline
+          />
+        )}
+        {video.status === 'PROCESSING' && <div className="placeholder">Processing…</div>}
+        {video.status === 'FAILED' && <div className="placeholder failed">Processing failed. Try a different file.</div>}
+      </div>
+      <h2 className="sr-only">{video.title}</h2>
 
       {description && (
         <p className="ai">
@@ -89,9 +101,9 @@ export default function MyVideoCard({ video }: { video: MyVideo }) {
         </p>
       )}
 
-      <details className="tune" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <details className="history" onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary>What happened to this upload</summary>
-        {!run && <p>Loading…</p>}
+        {!run && <p className="hint">Loading…</p>}
         {run && (
           <ol className="steps">
             {run.steps.map((s, i) => (

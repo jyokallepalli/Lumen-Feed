@@ -39,8 +39,9 @@ export default function PreferencePanel({ onChanged, onError }: Props) {
 
   if (!prefs) return null
   return (
-    <details className="tune">
-      <summary>Tune your feed</summary>
+    <section className="card tune">
+      <h2>Tune your feed</h2>
+      <p className="hint">Move a slider and the feed re-ranks. Every video explains its score.</p>
       {SLIDERS.map(({ key, label, help }) => (
         <label key={key}>
           <span>
@@ -58,9 +59,9 @@ export default function PreferencePanel({ onChanged, onError }: Props) {
           <output>{prefs[key]}</output>
         </label>
       ))}
-      <button type="button" onClick={() => change(DEFAULTS)}>
+      <button type="button" className="secondary" onClick={() => change(DEFAULTS)}>
         Reset to defaults
       </button>
-    </details>
+    </section>
   )
 }

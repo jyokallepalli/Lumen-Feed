@@ -32,7 +32,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const problem = await response.json().catch(() => null)
     throw new Error(problem?.detail ?? `Request failed (${response.status})`)
   }
-  return response.json()
+  const text = await response.text() // some answers (a delete) have no body
+  return (text ? JSON.parse(text) : undefined) as T
 }
 
 export function fetchFeed(followingOnly: boolean, after: string | null): Promise<FeedPage> {
@@ -76,3 +77,39 @@ export type Description = { title: string; tags: string[]; provider: string }
 export const fetchRun = (id: string) => request<RunView>(`/api/videos/${id}/run`)
 /** The suggested title and tags (a 404 means "not written yet"). */
 export const fetchDescription = (id: string) => request<Description>(`/api/videos/${id}/ai`)
+
+export type TopicCount = { topic: string; videos: number }
+export type TopicChoice = { topic: string; weight: 1 | -1 }
+export type Comment = { id: string; username: string; body: string; createdAt: string; mine: boolean }
+export type Metrics = {
+  users: number
+  videos: number
+  views: number
+  comments: number
+  workflowRuns: Record<string, number>
+  llm: Record<string, number>
+}
+
+/** Topics used by the most videos, to offer as choices. */
+export const fetchPopularTopics = () => request<TopicCount[]>('/api/topics')
+export const fetchMyTopics = () => request<TopicChoice[]>('/api/me/topics')
+export const setTopic = (topic: string, weight: 1 | -1) =>
+  request<TopicChoice>(`/api/me/topics/${encodeURIComponent(topic)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ weight }),
+  })
+export const clearTopic = (topic: string) =>
+  request<unknown>(`/api/me/topics/${encodeURIComponent(topic)}`, { method: 'DELETE' })
+
+export const fetchComments = (id: string) => request<Comment[]>(`/api/videos/${id}/comments`)
+export const addComment = (id: string, body: string) =>
+  request<Comment>(`/api/videos/${id}/comments`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body }),
+  })
+export const deleteComment = (id: string) => request<unknown>(`/api/comments/${id}`, { method: 'DELETE' })
+
+export const searchVideos = (q: string) => request<FeedItem[]>(`/api/search?q=${encodeURIComponent(q)}`)
+export const fetchMetrics = () => request<Metrics>('/api/metrics')
